@@ -1,0 +1,27 @@
+package com.example.aistudyassistant.modules.studyclass.service;
+
+import com.example.aistudyassistant.modules.studyclass.dto.*;
+
+import java.util.List;
+
+public interface StudyClassService {
+    ClassVO create(Long userId, String roleCode, ClassCreateRequest request);
+
+    ClassVO getById(Long userId, Long classId);
+
+    List<ClassVO> listMyClasses(Long userId);
+
+    List<ClassVO> listAllClasses();
+
+    ClassMemberVO join(Long userId, String inviteCode);
+
+    List<ClassMemberVO> getMembers(Long userId, Long classId);
+
+    ClassReportVO getReport(Long userId, Long classId, String reportType);
+
+    void leave(Long userId, Long classId);
+
+    void delete(Long userId, Long classId);
+
+    void adminDelete(Long classId);
+}

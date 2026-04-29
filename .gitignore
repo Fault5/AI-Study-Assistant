@@ -1,0 +1,24 @@
+# IDE
+.idea/
+
+# Local tool directories
+.claude/
+.workbuddy/
+.m2/
+
+# Environment files
+.env
+backend/.env
+backend/config/application-db.properties
+
+# Runtime data
+backend/data/
+backend/uploads/
+
+# Build outputs
+backend/target/
+frontend/dist/
+frontend/node_modules/
+
+# OS / temp files
+nul
