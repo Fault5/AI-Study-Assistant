@@ -73,4 +73,29 @@ public class StudyClassController {
         studyClassService.delete(loginUser.getUserId(), id);
         return ApiResponse.success(null);
     }
+
+    @DeleteMapping("/{id}/members/{userId}")
+    public ApiResponse<Void> kickMember(Authentication authentication,
+                                        @PathVariable Long id,
+                                        @PathVariable Long userId) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        studyClassService.kickMember(loginUser.getUserId(), id, userId);
+        return ApiResponse.success("移除成功", null);
+    }
+
+    @PostMapping("/{id}/assign-exercise")
+    public ApiResponse<Void> assignExercise(Authentication authentication,
+                                             @PathVariable Long id,
+                                             @RequestBody java.util.Map<String, Object> body) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        studyClassService.assignExercise(loginUser.getUserId(), id, body);
+        return ApiResponse.success("布置成功", null);
+    }
+
+    @GetMapping("/{id}/stats")
+    public ApiResponse<java.util.Map<String, Object>> getStats(Authentication authentication,
+                                                                @PathVariable Long id) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        return ApiResponse.success(studyClassService.getClassStats(loginUser.getUserId(), id));
+    }
 }

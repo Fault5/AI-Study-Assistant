@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/wrong-questions")
@@ -85,6 +86,13 @@ public class WrongQuestionController {
     public ApiResponse<WeakPointAnalysisResponse> weakAnalysis(Authentication authentication) {
         LoginUser loginUser = (LoginUser) authentication.getPrincipal();
         return ApiResponse.success(wrongQuestionService.analyzeWeakPoints(loginUser.getUserId()));
+    }
+
+    @PostMapping("/flashcards")
+    public ApiResponse<List<Map<String, String>>> generateFlashcards(Authentication authentication,
+                                                                       @RequestParam(required = false) Long subjectId) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        return ApiResponse.success(wrongQuestionService.generateFlashcards(loginUser.getUserId(), subjectId));
     }
 
     @GetMapping("/export")

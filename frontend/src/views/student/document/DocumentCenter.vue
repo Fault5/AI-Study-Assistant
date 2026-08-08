@@ -52,6 +52,11 @@
             <el-button size="small" @click="summarize(row.id)" :loading="summarizingId === row.id">生成摘要</el-button>
             <el-button size="small" type="info" @click="viewSummary(row)" :disabled="!row.hasSummary">查看摘要</el-button>
             <el-button v-if="row.fileUrl" size="small" type="success" @click="downloadFile(row.fileUrl)">下载</el-button>
+            <el-popconfirm title="确定删除该文档吗？删除后不可恢复。" @confirm="deleteDocument(row.id)">
+              <template #reference>
+                <el-button size="small" type="danger">删除</el-button>
+              </template>
+            </el-popconfirm>
           </template>
         </el-table-column>
       </el-table>
@@ -64,6 +69,20 @@
           <el-tag v-if="activeDocument?.suggestedTopic" type="warning" effect="light">主题：{{ activeDocument.suggestedTopic }}</el-tag>
         </div>
         <p class="summary-text">{{ currentSummary }}</p>
+        <div class="doc-qa-section" v-if="activeDocument?.hasSummary">
+          <div class="doc-qa-title">💬 针对文档提问</div>
+          <div class="doc-qa-input">
+            <el-input v-model="docQaQuestion" placeholder="输入关于这篇文档的问题..." @keyup.enter="askAboutDocument">
+              <template #append>
+                <el-button :loading="docQaLoading" @click="askAboutDocument">提问</el-button>
+              </template>
+            </el-input>
+          </div>
+          <div v-if="docQaAnswer" class="doc-qa-answer">
+            <div class="doc-qa-answer-label">AI 回答：</div>
+            <div class="doc-qa-answer-text">{{ docQaAnswer }}</div>
+          </div>
+        </div>
         <div v-if="activeDocument?.hasSummary" class="doc-next-actions">
           <div class="doc-next-copy">
             <div class="doc-next-title">把这份资料继续学下去</div>
@@ -97,6 +116,9 @@ const summarizingId = ref(null)
 const summaryDialogVisible = ref(false)
 const currentSummary = ref('')
 const activeDocument = ref(null)
+const docQaQuestion = ref('')
+const docQaAnswer = ref('')
+const docQaLoading = ref(false)
 
 const currentTopic = computed(() => activeDocument.value?.suggestedTopic || '文档重点')
 const currentQaPrompt = computed(() => {
@@ -179,10 +201,26 @@ async function summarize(id) {
   }
 }
 
+async function askAboutDocument() {
+  if (!docQaQuestion.value.trim() || !activeDocument.value) return
+  docQaLoading.value = true
+  docQaAnswer.value = ''
+  try {
+    const res = await request.post(`/student/documents/${activeDocument.value.id}/ask`, { question: docQaQuestion.value })
+    docQaAnswer.value = res.data
+  } catch (e) {
+    ElMessage.error('问答失败，请稍后重试')
+  } finally {
+    docQaLoading.value = false
+  }
+}
+
 function viewSummary(row) {
   activeDocument.value = row
   currentSummary.value = row.summary || '暂无摘要'
   summaryDialogVisible.value = true
+  docQaQuestion.value = ''
+  docQaAnswer.value = ''
 }
 
 function buildDocumentQuery(row) {
@@ -217,6 +255,16 @@ function goToSummaryFromDocument(row) {
 
 function downloadFile(fileUrl) {
   window.open(fileUrl, '_blank')
+}
+
+async function deleteDocument(id) {
+  try {
+    await request.delete(`/student/documents/${id}`)
+    ElMessage.success('删除成功')
+    documents.value = documents.value.filter(item => item.id !== id)
+  } catch (e) {
+    ElMessage.error(e?.message || '删除失败')
+  }
 }
 
 function formatDate(dateStr) {
@@ -327,6 +375,48 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.doc-qa-section {
+  border: 1px solid #e4e7ed;
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: #fafbfc;
+}
+
+.doc-qa-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.doc-qa-input {
+  display: flex;
+  gap: 8px;
+}
+
+.doc-qa-answer {
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+  padding: 12px 16px;
+}
+
+.doc-qa-answer-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #409eff;
+  margin-bottom: 6px;
+}
+
+.doc-qa-answer-text {
+  font-size: 14px;
+  line-height: 1.8;
+  color: #303133;
+  white-space: pre-wrap;
 }
 
 @media (max-width: 960px) {

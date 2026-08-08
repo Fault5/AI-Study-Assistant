@@ -14,6 +14,8 @@ import com.example.aistudyassistant.modules.wrongquestion.entity.WrongQuestion;
 import com.example.aistudyassistant.modules.wrongquestion.mapper.WrongQuestionMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -33,6 +35,7 @@ import java.util.stream.Collectors;
 @Service
 public class SummaryService {
 
+    private static final Logger log = LoggerFactory.getLogger(SummaryService.class);
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final String QA_CHAT_BIZ_TYPE = "QA_CHAT";
     private static final String EXERCISE_PRACTICE_BIZ_TYPE = "EXERCISE_PRACTICE";
@@ -59,6 +62,14 @@ public class SummaryService {
         this.summaryMapper = summaryMapper;
     }
 
+    public void delete(Long userId, Long id) {
+        StudySummary summary = summaryMapper.selectById(id);
+        if (summary == null || !userId.equals(summary.getUserId())) {
+            throw new BusinessException(404, "总结不存在");
+        }
+        summaryMapper.deleteById(id);
+    }
+
     public SummaryResponse generate(Long userId, String periodType) {
         String normalized = normalizePeriodType(periodType);
         DateRange dateRange = resolveDateRange(normalized);
@@ -72,14 +83,20 @@ public class SummaryService {
             if (existing != null) {
                 return toResponse(existing);
             }
-        } else {
+        }
+
+        // 先生成新总结，成功后再删除旧记录，避免中途失败导致数据丢失
+        SummaryResponse response = doGenerate(userId, normalized, false);
+
+        if (!"DAY".equals(normalized)) {
             summaryMapper.delete(new LambdaQueryWrapper<StudySummary>()
                     .eq(StudySummary::getUserId, userId)
                     .eq(StudySummary::getPeriodType, normalized)
-                    .eq(StudySummary::getStartDate, dateRange.startDate()));
+                    .eq(StudySummary::getStartDate, dateRange.startDate())
+                    .ne(StudySummary::getId, response.getId()));
         }
 
-        return doGenerate(userId, normalized, false);
+        return response;
     }
 
     public List<SummaryResponse> list(Long userId, String periodType) {
@@ -121,13 +138,14 @@ public class SummaryService {
         Map<Long, Subject> subjectMap = subjectService.listEnabled().stream()
                 .collect(Collectors.toMap(Subject::getId, item -> item));
         Map<String, Integer> topicCounter = new HashMap<>();
+        Map<String, Integer> subjectFallbackCounter = new HashMap<>();
         Map<Long, SubjectStat> subjectStatMap = new HashMap<>();
 
         for (StudyRecord record : qaRecords) {
-            accumulateSubjectStats(record, subjectMap, subjectStatMap, topicCounter);
+            accumulateSubjectStats(record, subjectMap, subjectStatMap, topicCounter, subjectFallbackCounter);
         }
         for (StudyRecord record : documentRecords) {
-            accumulateSubjectStats(record, subjectMap, subjectStatMap, topicCounter);
+            accumulateSubjectStats(record, subjectMap, subjectStatMap, topicCounter, subjectFallbackCounter);
         }
 
         List<SummaryResponse.SubjectActivity> activities = subjectStatMap.values().stream()
@@ -147,6 +165,15 @@ public class SummaryService {
                 .limit(3)
                 .map(Map.Entry::getKey)
                 .collect(Collectors.toList());
+        // 若 topic 不足3个，用学科名兜底补充
+        if (focusTopics.size() < 3) {
+            for (Map.Entry<String, Integer> entry : subjectFallbackCounter.entrySet()) {
+                if (focusTopics.size() >= 3) break;
+                if (!focusTopics.contains(entry.getKey())) {
+                    focusTopics.add(entry.getKey());
+                }
+            }
+        }
 
         int totalQuestions = 0;
         int totalCorrect = 0;
@@ -190,6 +217,7 @@ public class SummaryService {
         entity.setStartDate(dateRange.startDate());
         entity.setEndDate(dateRange.endDate());
         entity.setSummaryContent(summaryContent);
+        entity.setSuggestions("继续巩固薄弱环节，保持每日练习");
         entity.setSubjectActivitiesJson(toJson(activities));
         entity.setFocusTopicsJson(toJson(focusTopics));
         entity.setExerciseSessionCount(exerciseStat.sessionCount());
@@ -213,7 +241,8 @@ public class SummaryService {
     private void accumulateSubjectStats(StudyRecord record,
                                         Map<Long, Subject> subjectMap,
                                         Map<Long, SubjectStat> subjectStatMap,
-                                        Map<String, Integer> topicCounter) {
+                                        Map<String, Integer> topicCounter,
+                                        Map<String, Integer> subjectFallbackCounter) {
         Map<String, Object> metadata = readMetadata(record.getMetadataJson());
         Long subjectId = asLong(metadata.get("subjectId"));
         String subjectName = asString(metadata.get("subjectName"));
@@ -230,9 +259,10 @@ public class SummaryService {
         }
         boolean documentActivity = DOCUMENT_SUMMARY_BIZ_TYPE.equals(record.getBizType());
         subjectStatMap.put(subjectKey, stat.increment(record.getCreateTime(), documentActivity));
-        mergeTopic(topicCounter, metadataTopic(metadata));
-        if (!StringUtils.hasText(metadataTopic(metadata))) {
-            topicCounter.merge(subjectName, 1, Integer::sum);
+        String topic = metadataTopic(metadata);
+        mergeTopic(topicCounter, topic);
+        if (!StringUtils.hasText(topic)) {
+            subjectFallbackCounter.merge(subjectName, 1, Integer::sum);
         }
     }
 
@@ -261,6 +291,7 @@ public class SummaryService {
         response.setStartDate(entity.getStartDate() == null ? null : entity.getStartDate().toString());
         response.setEndDate(entity.getEndDate() == null ? null : entity.getEndDate().toString());
         response.setSummaryContent(entity.getSummaryContent());
+        response.setSuggestions(entity.getSuggestions());
         response.setSubjectActivities(fromJson(entity.getSubjectActivitiesJson(),
                 new TypeReference<List<SummaryResponse.SubjectActivity>>() {}));
         response.setFocusTopics(fromJson(entity.getFocusTopicsJson(),
@@ -277,6 +308,7 @@ public class SummaryService {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception e) {
+            log.warn("JSON 序列化失败", e);
             return null;
         }
     }
@@ -286,6 +318,7 @@ public class SummaryService {
         try {
             return objectMapper.readValue(json, type);
         } catch (Exception e) {
+            log.warn("JSON 反序列化失败", e);
             return null;
         }
     }
@@ -376,6 +409,7 @@ public class SummaryService {
         try {
             return objectMapper.readValue(metadataJson, new TypeReference<>() {});
         } catch (Exception exception) {
+            log.warn("学习记录 metadata 解析失败，json={}", metadataJson, exception);
             return Map.of();
         }
     }

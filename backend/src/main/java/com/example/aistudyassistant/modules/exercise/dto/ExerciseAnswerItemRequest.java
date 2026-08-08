@@ -12,6 +12,12 @@ public class ExerciseAnswerItemRequest {
     @NotNull(message = "题号不能为空")
     private Integer questionIndex;
 
+    /** 题库中的题目 id（来自 generate 响应）；自由练习路径可以为 null */
+    private Long questionId;
+
+    /** 该题作答耗时（秒），用于 SM-2 质量评分与难度校准；可选 */
+    private Integer elapsedSeconds;
+
     @NotBlank(message = "题型不能为空")
     private String type;
 

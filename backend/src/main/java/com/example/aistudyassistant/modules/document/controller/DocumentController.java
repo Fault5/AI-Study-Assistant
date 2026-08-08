@@ -41,4 +41,20 @@ public class DocumentController {
         LoginUser loginUser = (LoginUser) authentication.getPrincipal();
         return ApiResponse.success(documentService.summarize(loginUser.getUserId(), id));
     }
+
+    @PostMapping("/{id}/ask")
+    public ApiResponse<String> askAboutDocument(Authentication authentication,
+                                                @PathVariable Long id,
+                                                @RequestBody java.util.Map<String, String> body) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        String question = body.get("question");
+        return ApiResponse.success(documentService.askAboutDocument(loginUser.getUserId(), id, question));
+    }
+
+    @DeleteMapping("/{id}")
+    public ApiResponse<Void> delete(Authentication authentication, @PathVariable Long id) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        documentService.delete(loginUser.getUserId(), id);
+        return ApiResponse.success("删除成功", null);
+    }
 }

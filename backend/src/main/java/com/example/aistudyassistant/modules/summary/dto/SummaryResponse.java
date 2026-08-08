@@ -16,6 +16,7 @@ public class SummaryResponse {
     private String startDate;
     private String endDate;
     private String summaryContent;
+    private String suggestions;
     private List<SubjectActivity> subjectActivities;
     private List<String> focusTopics;
     private Integer exerciseSessionCount;

@@ -23,6 +23,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.security.MessageDigest;
+import java.nio.charset.StandardCharsets;
+
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
@@ -42,12 +45,11 @@ public class AuthController {
     @PostMapping("/register")
     public ApiResponse<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
         if (!emailService.isEmailVerificationEnabled()) {
-            org.springframework.cache.Cache captchaCache = cacheManager.getCache(CacheConfig.CACHE_CAPTCHA);
-            String storedCode = captchaCache != null ? captchaCache.get(request.getCaptchaId(), String.class) : null;
-            if (storedCode == null || !storedCode.equalsIgnoreCase(request.getCaptchaCode())) {
+            String storedCode = lookupCaptcha(request.getCaptchaId());
+            if (storedCode == null || !constantTimeEqualsIgnoreCase(storedCode, request.getCaptchaCode())) {
                 return ApiResponse.fail(400, "图形验证码错误或已过期");
             }
-            captchaCache.evict(request.getCaptchaId());
+            evictCaptcha(request.getCaptchaId());
         }
         return ApiResponse.success(authService.register(request));
     }
@@ -56,12 +58,11 @@ public class AuthController {
     public ApiResponse<AuthResponse> login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
         String mode = loginCaptchaConfigService.getCaptchaMode();
         if ("LOCAL".equals(mode)) {
-            org.springframework.cache.Cache captchaCache = cacheManager.getCache(CacheConfig.CACHE_CAPTCHA);
-            String storedCode = captchaCache != null ? captchaCache.get(request.getCaptchaId(), String.class) : null;
-            if (storedCode == null || !storedCode.equalsIgnoreCase(request.getCaptchaCode())) {
+            String storedCode = lookupCaptcha(request.getCaptchaId());
+            if (storedCode == null || !constantTimeEqualsIgnoreCase(storedCode, request.getCaptchaCode())) {
                 return ApiResponse.fail(400, "图形验证码错误或已过期");
             }
-            captchaCache.evict(request.getCaptchaId());
+            evictCaptcha(request.getCaptchaId());
         } else if ("TENCENT".equals(mode)) {
             if (request.getTencentTicket() == null || request.getTencentTicket().isBlank()) {
                 return ApiResponse.fail(400, "请完成验证码验证");
@@ -133,18 +134,41 @@ public class AuthController {
 
     @PostMapping("/send-email-otp")
     public ApiResponse<String> sendEmailOtp(@Valid @RequestBody SendOtpRequest request) {
-        org.springframework.cache.Cache captchaCache = cacheManager.getCache(CacheConfig.CACHE_CAPTCHA);
-        if (captchaCache == null) {
-            return ApiResponse.fail(400, "验证码系统异常");
-        }
-
-        String storedCode = captchaCache.get(request.getCaptchaId(), String.class);
-        if (storedCode == null || !storedCode.equalsIgnoreCase(request.getCaptchaCode())) {
+        String storedCode = lookupCaptcha(request.getCaptchaId());
+        if (storedCode == null || !constantTimeEqualsIgnoreCase(storedCode, request.getCaptchaCode())) {
             return ApiResponse.fail(400, "图形验证码错误或已过期");
         }
-        captchaCache.evict(request.getCaptchaId());
+        evictCaptcha(request.getCaptchaId());
 
         authService.sendEmailOtp(request.getEmail(), request.getScene());
         return ApiResponse.success("验证码已发送");
+    }
+
+    private String lookupCaptcha(String captchaId) {
+        if (captchaId == null || captchaId.isBlank()) {
+            return null;
+        }
+        org.springframework.cache.Cache captchaCache = cacheManager.getCache(CacheConfig.CACHE_CAPTCHA);
+        return captchaCache != null ? captchaCache.get(captchaId, String.class) : null;
+    }
+
+    private void evictCaptcha(String captchaId) {
+        if (captchaId == null) {
+            return;
+        }
+        org.springframework.cache.Cache captchaCache = cacheManager.getCache(CacheConfig.CACHE_CAPTCHA);
+        if (captchaCache != null) {
+            captchaCache.evict(captchaId);
+        }
+    }
+
+    /**
+     * 常量时间字符串比较（忽略大小写），防止时序侧信道攻击
+     */
+    private boolean constantTimeEqualsIgnoreCase(String a, String b) {
+        if (a == null || b == null) return a == b;
+        return MessageDigest.isEqual(
+                a.toLowerCase(java.util.Locale.ROOT).getBytes(StandardCharsets.UTF_8),
+                b.toLowerCase(java.util.Locale.ROOT).getBytes(StandardCharsets.UTF_8));
     }
 }

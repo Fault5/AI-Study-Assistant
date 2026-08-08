@@ -9,11 +9,20 @@
 # Environment files
 .env
 backend/.env
+frontend/.env.*
 backend/config/application-db.properties
 
 # Runtime data
 backend/data/
+backend/src/test/
 backend/uploads/
+
+# 本地敏感数据 / 调试文件（切勿提交）
+/login_resp.json
+/test_login.json
+/today_plan.json
+/agent_*.md
+/out/
 
 # Build outputs
 backend/target/

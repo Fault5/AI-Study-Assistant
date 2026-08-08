@@ -11,9 +11,11 @@ import com.example.aistudyassistant.modules.studyclass.service.ClassCommunitySer
 import com.example.aistudyassistant.modules.user.entity.LoginUser;
 import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -75,5 +77,24 @@ public class ClassCommunityController {
                                                                @RequestParam Long challengeId) {
         LoginUser loginUser = (LoginUser) authentication.getPrincipal();
         return ApiResponse.success(classCommunityService.getChallengeRankings(loginUser.getUserId(), id, challengeId));
+    }
+
+    @DeleteMapping("/{id}/posts/{postId}")
+    public ApiResponse<Void> deletePost(Authentication authentication,
+                                        @PathVariable Long id,
+                                        @PathVariable Long postId) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        classCommunityService.deletePost(loginUser.getUserId(), id, postId);
+        return ApiResponse.success("删除成功", null);
+    }
+
+    @PutMapping("/{id}/posts/{postId}")
+    public ApiResponse<Void> updatePost(Authentication authentication,
+                                        @PathVariable Long id,
+                                        @PathVariable Long postId,
+                                        @Valid @RequestBody ClassPostCreateRequest request) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        classCommunityService.updatePost(loginUser.getUserId(), id, postId, request);
+        return ApiResponse.success("更新成功", null);
     }
 }

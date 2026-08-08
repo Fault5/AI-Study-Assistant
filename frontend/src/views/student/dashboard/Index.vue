@@ -120,6 +120,37 @@
       </el-col>
     </el-row>
 
+    <!-- 知识点薄弱分析 -->
+    <el-row :gutter="20" class="charts-row animate-fade-up animate-fade-up-d3" v-if="stats.knowledgeRadar && stats.knowledgeRadar.length > 0">
+      <el-col :span="24">
+        <div class="chart-card">
+          <div class="chart-title">🎯 知识点掌握雷达</div>
+          <div class="radar-container">
+            <canvas ref="radarChart" class="chart-canvas"></canvas>
+          </div>
+        </div>
+      </el-col>
+    </el-row>
+
+    <!-- 签到日历 -->
+    <div class="calendar-section animate-fade-up">
+      <div class="section-title">📅 本月签到</div>
+      <div class="calendar-weekdays">
+        <span v-for="w in ['日','一','二','三','四','五','六']" :key="w" class="weekday-label">{{ w }}</span>
+      </div>
+      <div class="calendar-grid">
+        <div v-for="day in calendarDays" :key="day.date || day.day"
+             class="calendar-day"
+             :class="{ 'checked': day.checked, 'today': day.isToday, 'empty': !day.date }">
+          <span v-if="day.date">{{ day.day }}</span>
+        </div>
+      </div>
+      <div class="calendar-legend">
+        <span class="legend-item"><span class="legend-dot checked"></span> 已签到</span>
+        <span class="legend-item"><span class="legend-dot"></span> 未签到</span>
+      </div>
+    </div>
+
     <!-- 快捷入口 -->
     <div class="quick-title animate-fade-up animate-fade-up-d2">快速开始</div>
     <el-row :gutter="16" class="quick-row">
@@ -138,7 +169,13 @@
         <div class="overview-title">🎯 学习目标</div>
         <div class="overview-desc">坚持每天练习，善用 AI 问答，积累知识的复利效应正在悄悄发生。</div>
       </div>
-      <router-link to="/student/summary" class="overview-btn">查看总结 →</router-link>
+      <el-button type="primary" :loading="studyPlanLoading" @click="generateStudyPlan">
+        {{ studyPlanLoading ? '生成中...' : '📋 AI 生成本周计划' }}
+      </el-button>
+    </div>
+    <div v-if="studyPlanContent" class="study-plan-card animate-fade-up">
+      <div class="study-plan-title">📋 AI 学习计划</div>
+      <div class="study-plan-text">{{ studyPlanContent }}</div>
     </div>
   </div>
 </template>
@@ -146,6 +183,7 @@
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
+import request from '../../../api/request'
 import { getStudentDashboardApi } from '../../../api/dashboard'
 import { checkInApi } from '../../../api/studyrecord'
 import { useAuthStore } from '../../../store/auth'
@@ -158,7 +196,9 @@ const stats = ref({
   dueReviewCount: 0,
   weeklyStudyTrend: [],
   subjectExerciseDistribution: [],
-  actionItems: []
+  knowledgeRadar: [],
+  actionItems: [],
+  monthlyCheckInDates: []
 })
 const mounted = ref(false)
 const checkedInToday = ref(false)
@@ -166,6 +206,9 @@ const streakDays = ref(0)
 const checkInLoading = ref(false)
 const lineChart = ref(null)
 const pieChart = ref(null)
+const radarChart = ref(null)
+const studyPlanLoading = ref(false)
+const studyPlanContent = ref('')
 
 const actionItems = computed(() => stats.value.actionItems || [])
 
@@ -180,6 +223,32 @@ const hasStudyData = computed(() =>
 const hasPieData = computed(() =>
   stats.value.subjectExerciseDistribution && stats.value.subjectExerciseDistribution.length > 0
 )
+
+const calendarDays = computed(() => {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = now.getMonth()
+  const today = now.getDate()
+  const firstDay = new Date(year, month, 1).getDay()
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const checkInSet = new Set(stats.value.monthlyCheckInDates || [])
+  const result = []
+  for (let i = 0; i < firstDay; i++) {
+    result.push({ day: '', date: null, checked: false, isToday: false })
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const mm = String(month + 1).padStart(2, '0')
+    const dd = String(d).padStart(2, '0')
+    const dateStr = `${year}-${mm}-${dd}`
+    result.push({
+      day: d,
+      date: dateStr,
+      checked: checkInSet.has(dateStr),
+      isToday: d === today
+    })
+  }
+  return result
+})
 
 const greeting = computed(() => {
   const h = new Date().getHours()
@@ -341,14 +410,108 @@ function drawPieChart(canvas, distribution) {
   ctx.fillText('练习分布', cx, cy)
 }
 
+function drawRadarChart(canvas, radarData) {
+  if (!canvas || !radarData || radarData.length === 0) return
+  const dpr = window.devicePixelRatio || 1
+  const rect = canvas.getBoundingClientRect()
+  canvas.width = rect.width * dpr
+  canvas.height = rect.height * dpr
+  const ctx = canvas.getContext('2d')
+  ctx.scale(dpr, dpr)
+
+  const W = rect.width
+  const H = rect.height
+  const cx = W / 2
+  const cy = H / 2
+  const radius = Math.min(W, H) / 2 - 40
+  const n = radarData.length
+  const maxVal = Math.max(...radarData.map(d => d.masterRate || 0), 1)
+  const angleStep = (Math.PI * 2) / n
+
+  // Draw grid
+  for (let level = 1; level <= 5; level++) {
+    const r = (radius * level) / 5
+    ctx.beginPath()
+    for (let i = 0; i <= n; i++) {
+      const angle = -Math.PI / 2 + angleStep * (i % n)
+      const x = cx + r * Math.cos(angle)
+      const y = cy + r * Math.sin(angle)
+      if (i === 0) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+    ctx.closePath()
+    ctx.strokeStyle = '#e5e7eb'
+    ctx.lineWidth = 1
+    ctx.stroke()
+  }
+
+  // Draw axes
+  for (let i = 0; i < n; i++) {
+    const angle = -Math.PI / 2 + angleStep * i
+    ctx.beginPath()
+    ctx.moveTo(cx, cy)
+    ctx.lineTo(cx + radius * Math.cos(angle), cy + radius * Math.sin(angle))
+    ctx.strokeStyle = '#d1d5db'
+    ctx.stroke()
+  }
+
+  // Draw data
+  ctx.beginPath()
+  for (let i = 0; i <= n; i++) {
+    const idx = i % n
+    const angle = -Math.PI / 2 + angleStep * idx
+    const val = (radarData[idx].masterRate || 0) / maxVal
+    const r = radius * val
+    const x = cx + r * Math.cos(angle)
+    const y = cy + r * Math.sin(angle)
+    if (i === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+  ctx.closePath()
+  ctx.fillStyle = 'rgba(99, 102, 241, 0.2)'
+  ctx.fill()
+  ctx.strokeStyle = '#6366f1'
+  ctx.lineWidth = 2
+  ctx.stroke()
+
+  // Draw labels
+  ctx.fillStyle = '#374151'
+  ctx.font = '12px sans-serif'
+  ctx.textAlign = 'center'
+  for (let i = 0; i < n; i++) {
+    const angle = -Math.PI / 2 + angleStep * i
+    const x = cx + (radius + 20) * Math.cos(angle)
+    const y = cy + (radius + 20) * Math.sin(angle)
+    ctx.fillText(radarData[i].subjectName || '', x, y + 4)
+  }
+}
+
+async function generateStudyPlan() {
+  studyPlanLoading.value = true
+  try {
+    const res = await request.post('/dashboard/student/study-plan')
+    studyPlanContent.value = res.data
+  } catch (e) {
+    ElMessage.error('生成学习计划失败')
+  } finally {
+    studyPlanLoading.value = false
+  }
+}
+
 async function loadDashboard() {
-  const res = await getStudentDashboardApi()
-  stats.value = res.data
-  checkedInToday.value = !!res.data?.checkedInToday
-  streakDays.value = res.data?.streakDays ?? 0
-  await nextTick()
-  drawLineChart(lineChart.value, stats.value.weeklyStudyTrend)
-  drawPieChart(pieChart.value, stats.value.subjectExerciseDistribution)
+  try {
+    const res = await getStudentDashboardApi()
+    stats.value = res.data
+    checkedInToday.value = !!res.data?.checkedInToday
+    streakDays.value = res.data?.streakDays ?? 0
+    await nextTick()
+    drawLineChart(lineChart.value, stats.value.weeklyStudyTrend)
+    drawPieChart(pieChart.value, stats.value.subjectExerciseDistribution)
+    drawRadarChart(radarChart.value, stats.value.knowledgeRadar)
+  } catch (e) {
+    ElMessage.error(e?.message || '加载首页数据失败')
+    throw e
+  }
 }
 
 async function handleCheckIn() {
@@ -373,11 +536,7 @@ async function handleCheckIn() {
 
 onMounted(async () => {
   mounted.value = true
-  try {
-    await loadDashboard()
-  } catch (e) {
-    // ignore
-  }
+  await loadDashboard()
 })
 </script>
 
@@ -720,6 +879,38 @@ onMounted(async () => {
   height: 100%;
 }
 
+.radar-container {
+  width: 100%;
+  height: 320px;
+}
+
+.radar-container .chart-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.study-plan-card {
+  background: #fff;
+  border-radius: 16px;
+  padding: 20px 24px;
+  box-shadow: 0 2px 16px rgba(99,102,241,0.08);
+  border: 1px solid rgba(99,102,241,0.08);
+}
+
+.study-plan-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #1e1b4b;
+  margin-bottom: 12px;
+}
+
+.study-plan-text {
+  font-size: 14px;
+  color: #374151;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+
 .pie-container .chart-canvas {
   width: 140px;
   min-width: 140px;
@@ -770,6 +961,91 @@ onMounted(async () => {
   color: #6b7280;
   font-weight: 600;
   flex-shrink: 0;
+}
+
+/* 签到日历 */
+.calendar-section {
+  background: #fff;
+  border-radius: 18px;
+  padding: 22px;
+  box-shadow: 0 2px 16px rgba(99,102,241,0.08);
+  border: 1px solid rgba(99,102,241,0.08);
+}
+
+.calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  max-width: 350px;
+  margin-bottom: 4px;
+}
+
+.weekday-label {
+  width: 36px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+  padding: 4px 0;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  max-width: 350px;
+}
+
+.calendar-day {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #94a3b8;
+  background: #f1f5f9;
+}
+
+.calendar-day.checked {
+  background: #6366f1;
+  color: #fff;
+  font-weight: 600;
+}
+
+.calendar-day.today {
+  border: 2px solid #6366f1;
+}
+
+.calendar-day.empty {
+  background: transparent;
+}
+
+.calendar-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.calendar-legend .legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.calendar-legend .legend-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: #f1f5f9;
+}
+
+.calendar-legend .legend-dot.checked {
+  background: #6366f1;
 }
 
 /* 快捷入口 */

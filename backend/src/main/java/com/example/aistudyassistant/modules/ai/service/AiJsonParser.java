@@ -52,11 +52,36 @@ public class AiJsonParser {
             s = s.trim();
         }
 
-        // 2. 定位最外层 { }
+        // 2. 定位最外层 { }：跳过字符串字面量与转义，做括号配平，
+        //    避免模型在 JSON 后的说明文字里带花括号（如"见图{1}"）时截取出非法片段
         int start = s.indexOf('{');
-        int end   = s.lastIndexOf('}');
-        if (start >= 0 && end > start) {
-            return s.substring(start, end + 1).trim();
+        if (start >= 0) {
+            int depth = 0;
+            boolean inString = false;
+            boolean escaped = false;
+            for (int i = start; i < s.length(); i++) {
+                char ch = s.charAt(i);
+                if (inString) {
+                    if (escaped) {
+                        escaped = false;
+                    } else if (ch == '\\') {
+                        escaped = true;
+                    } else if (ch == '"') {
+                        inString = false;
+                    }
+                    continue;
+                }
+                if (ch == '"') {
+                    inString = true;
+                } else if (ch == '{') {
+                    depth++;
+                } else if (ch == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        return s.substring(start, i + 1).trim();
+                    }
+                }
+            }
         }
 
         // 3. 找不到完整 JSON 对象，原样返回（可能本身就是合法 JSON）

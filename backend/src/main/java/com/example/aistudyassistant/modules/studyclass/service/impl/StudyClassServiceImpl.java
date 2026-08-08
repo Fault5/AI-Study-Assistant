@@ -1,6 +1,8 @@
 package com.example.aistudyassistant.modules.studyclass.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.toolkit.Db;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.example.aistudyassistant.common.BusinessException;
 import com.example.aistudyassistant.modules.studyclass.dto.*;
@@ -11,6 +13,10 @@ import com.example.aistudyassistant.modules.studyclass.mapper.ClassMemberMapper;
 import com.example.aistudyassistant.modules.studyclass.mapper.ClassReportMapper;
 import com.example.aistudyassistant.modules.studyclass.mapper.StudyClassMapper;
 import com.example.aistudyassistant.modules.studyclass.service.StudyClassService;
+import com.example.aistudyassistant.modules.studyclass.entity.ClassPost;
+import com.example.aistudyassistant.modules.studyclass.mapper.ClassPostMapper;
+import com.example.aistudyassistant.modules.message.entity.Message;
+import com.example.aistudyassistant.modules.message.mapper.MessageMapper;
 import com.example.aistudyassistant.modules.user.entity.SysUser;
 import com.example.aistudyassistant.modules.user.mapper.SysUserMapper;
 import org.springframework.stereotype.Service;
@@ -21,6 +27,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.LinkedHashMap;
 
 @Service
 public class StudyClassServiceImpl implements StudyClassService {
@@ -30,17 +37,23 @@ public class StudyClassServiceImpl implements StudyClassService {
     private final StudyClassMapper studyClassMapper;
     private final ClassMemberMapper classMemberMapper;
     private final ClassReportMapper classReportMapper;
+    private final ClassPostMapper classPostMapper;
+    private final MessageMapper messageMapper;
     private final SysUserMapper sysUserMapper;
     private final ObjectMapper objectMapper;
 
     public StudyClassServiceImpl(StudyClassMapper studyClassMapper,
                                  ClassMemberMapper classMemberMapper,
                                  ClassReportMapper classReportMapper,
+                                 ClassPostMapper classPostMapper,
+                                 MessageMapper messageMapper,
                                  SysUserMapper sysUserMapper,
                                  ObjectMapper objectMapper) {
         this.studyClassMapper = studyClassMapper;
         this.classMemberMapper = classMemberMapper;
         this.classReportMapper = classReportMapper;
+        this.classPostMapper = classPostMapper;
+        this.messageMapper = messageMapper;
         this.sysUserMapper = sysUserMapper;
         this.objectMapper = objectMapper;
     }
@@ -85,20 +98,37 @@ public class StudyClassServiceImpl implements StudyClassService {
         List<ClassMember> memberships = classMemberMapper.selectList(
                 new LambdaQueryWrapper<ClassMember>().eq(ClassMember::getUserId, userId));
 
-        List<ClassVO> result = new ArrayList<>();
-        for (ClassMember member : memberships) {
-            StudyClass studyClass = studyClassMapper.selectById(member.getClassId());
-            if (studyClass != null) {
-                result.add(toVO(studyClass, userId));
-            }
+        if (memberships.isEmpty()) {
+            return List.of();
         }
-        return result;
+
+        List<Long> classIds = memberships.stream().map(ClassMember::getClassId).distinct().toList();
+        List<StudyClass> classes = studyClassMapper.selectBatchIds(classIds);
+
+        Map<Long, SysUser> creatorMap = batchLoadCreators(classes);
+        return classes.stream()
+                .map(cls -> toVO(cls, userId, creatorMap))
+                .toList();
     }
 
     @Override
     public List<ClassVO> listAllClasses() {
         List<StudyClass> allClasses = studyClassMapper.selectList(null);
-        return allClasses.stream().map(cls -> toVO(cls, cls.getCreatorId())).toList();
+        Map<Long, SysUser> creatorMap = batchLoadCreators(allClasses);
+        return allClasses.stream().map(cls -> toVO(cls, cls.getCreatorId(), creatorMap)).toList();
+    }
+
+    private Map<Long, SysUser> batchLoadCreators(List<StudyClass> classes) {
+        List<Long> creatorIds = classes.stream()
+                .map(StudyClass::getCreatorId)
+                .distinct()
+                .toList();
+        if (creatorIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, SysUser> map = new HashMap<>();
+        sysUserMapper.selectBatchIds(creatorIds).forEach(u -> map.put(u.getId(), u));
+        return map;
     }
 
     @Override
@@ -127,9 +157,10 @@ public class StudyClassServiceImpl implements StudyClassService {
         newMember.setJoinedAt(LocalDateTime.now());
         classMemberMapper.insert(newMember);
 
-        studyClass.setMemberCount(studyClass.getMemberCount() + 1);
-        studyClass.setUpdatedAt(LocalDateTime.now());
-        studyClassMapper.updateById(studyClass);
+        studyClassMapper.update(null, new LambdaUpdateWrapper<StudyClass>()
+                .eq(StudyClass::getId, studyClass.getId())
+                .setSql("member_count = member_count + 1")
+                .set(StudyClass::getUpdatedAt, LocalDateTime.now()));
 
         SysUser user = sysUserMapper.selectById(userId);
         ClassMemberVO vo = new ClassMemberVO();
@@ -188,21 +219,56 @@ public class StudyClassServiceImpl implements StudyClassService {
                         .orderByDesc(ClassReport::getCreatedAt)
                         .last("LIMIT 1"));
 
-        ClassReportVO vo = new ClassReportVO();
-        if (report != null) {
-            vo.setId(report.getId());
-            vo.setReportType(report.getReportType());
-            vo.setStartDate(report.getStartDate().format(DateTimeFormatter.ISO_DATE));
-            vo.setEndDate(report.getEndDate().format(DateTimeFormatter.ISO_DATE));
-            if (StringUtils.hasText(report.getContentJson())) {
+        if (report == null) {
+            // Auto-generate basic report
+            // 双重检查：并发场景下可能已有其他线程插入了报告
+            ClassReport existing = classReportMapper.selectOne(
+                    new LambdaQueryWrapper<ClassReport>()
+                            .eq(ClassReport::getClassId, classId)
+                            .eq(ClassReport::getReportType, reportType != null ? reportType : "WEEK")
+                            .ge(ClassReport::getStartDate, startDate.atStartOfDay())
+                            .orderByDesc(ClassReport::getCreatedAt)
+                            .last("LIMIT 1"));
+            if (existing != null) {
+                report = existing;
+            } else {
+                report = new ClassReport();
+                report.setClassId(classId);
+                report.setReportType(reportType != null ? reportType : "WEEK");
+                report.setStartDate(startDate.atStartOfDay());
+                report.setEndDate(LocalDateTime.now());
+
+                // Build basic stats
+                Map<String, Object> stats = new LinkedHashMap<>();
+                List<ClassMember> allMembers = classMemberMapper.selectList(
+                        new LambdaQueryWrapper<ClassMember>().eq(ClassMember::getClassId, classId));
+                stats.put("memberCount", allMembers.size());
+                stats.put("reportType", reportType != null ? reportType : "WEEK");
+                stats.put("generatedAt", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+
                 try {
-                    vo.setContent(objectMapper.readValue(report.getContentJson(), Object.class));
+                    report.setContentJson(objectMapper.writeValueAsString(stats));
                 } catch (Exception e) {
-                    vo.setContent(report.getContentJson());
+                    report.setContentJson("{}");
                 }
+                report.setCreatedAt(LocalDateTime.now());
+                classReportMapper.insert(report);
             }
-            vo.setCreatedAt(report.getCreatedAt().format(FORMATTER));
         }
+
+        ClassReportVO vo = new ClassReportVO();
+        vo.setId(report.getId());
+        vo.setReportType(report.getReportType());
+        vo.setStartDate(report.getStartDate().format(DateTimeFormatter.ISO_DATE));
+        vo.setEndDate(report.getEndDate().format(DateTimeFormatter.ISO_DATE));
+        if (StringUtils.hasText(report.getContentJson())) {
+            try {
+                vo.setContent(objectMapper.readValue(report.getContentJson(), Object.class));
+            } catch (Exception e) {
+                vo.setContent(report.getContentJson());
+            }
+        }
+        vo.setCreatedAt(report.getCreatedAt().format(FORMATTER));
         return vo;
     }
 
@@ -246,9 +312,136 @@ public class StudyClassServiceImpl implements StudyClassService {
         studyClassMapper.deleteById(classId);
     }
 
+    @Override
+    @Transactional
+    public void kickMember(Long operatorId, Long classId, Long targetUserId) {
+        StudyClass studyClass = getClass(classId);
+        if (!studyClass.getCreatorId().equals(operatorId)) {
+            throw new BusinessException(403, "只有班级创建者才能移除成员");
+        }
+        if (studyClass.getCreatorId().equals(targetUserId)) {
+            throw new BusinessException(400, "不能移除自己");
+        }
+        ClassMember member = getMember(targetUserId, classId);
+        if (member == null) {
+            throw new BusinessException(404, "该用户不是班级成员");
+        }
+        classMemberMapper.deleteById(member);
+        studyClass.setMemberCount(Math.max(0, studyClass.getMemberCount() - 1));
+        studyClass.setUpdatedAt(LocalDateTime.now());
+        studyClassMapper.updateById(studyClass);
+    }
+
+    @Override
+    @Transactional
+    public void assignExercise(Long operatorId, Long classId, java.util.Map<String, Object> assignment) {
+        StudyClass studyClass = getClass(classId);
+        if (!studyClass.getCreatorId().equals(operatorId)) {
+            throw new BusinessException(403, "只有班级创建者才能布置练习");
+        }
+
+        String title = (String) assignment.getOrDefault("title", "班级练习");
+        String description = (String) assignment.getOrDefault("description", "");
+
+        // 构建练习配置 JSON
+        java.util.Map<String, Object> exerciseConfig = new LinkedHashMap<>();
+        if (assignment.get("subjectId") != null) {
+            exerciseConfig.put("subjectId", assignment.get("subjectId"));
+        }
+        if (assignment.get("subjectName") != null) {
+            exerciseConfig.put("subjectName", assignment.get("subjectName"));
+        }
+        if (assignment.get("topic") != null) {
+            exerciseConfig.put("topic", assignment.get("topic"));
+        }
+        if (assignment.get("questionType") != null) {
+            exerciseConfig.put("questionType", assignment.get("questionType"));
+        }
+        if (assignment.get("difficulty") != null) {
+            exerciseConfig.put("difficulty", assignment.get("difficulty"));
+        }
+        if (assignment.get("questionCount") != null) {
+            exerciseConfig.put("questionCount", assignment.get("questionCount"));
+        }
+
+        String exerciseConfigJson = null;
+        try {
+            if (!exerciseConfig.isEmpty()) {
+                exerciseConfigJson = objectMapper.writeValueAsString(exerciseConfig);
+            }
+        } catch (Exception ignored) {
+            // 配置序列化失败时仅存文本
+        }
+
+        List<ClassMember> members = classMemberMapper.selectList(
+            new LambdaQueryWrapper<ClassMember>().eq(ClassMember::getClassId, classId));
+
+        // Create a class post as the assignment announcement
+        ClassPost post = new ClassPost();
+        post.setClassId(classId);
+        post.setUserId(operatorId);
+        post.setTitle("📋 练习布置：" + title);
+        post.setContent(description);
+        post.setPostType("EXERCISE_ASSIGNMENT");
+        post.setExerciseConfigJson(exerciseConfigJson);
+        post.setCreateTime(LocalDateTime.now());
+        classPostMapper.insert(post);
+
+        // 批量发送通知
+        List<Message> messages = new ArrayList<>();
+        for (ClassMember member : members) {
+            if (!member.getUserId().equals(operatorId)) {
+                Message message = new Message();
+                message.setUserId(member.getUserId());
+                message.setType("REMIND");
+                message.setTitle("班级练习通知");
+                message.setContent(studyClass.getName() + " 班级布置了新练习：" + title);
+                message.setIsRead(0);
+                message.setCreateTime(LocalDateTime.now());
+                messages.add(message);
+            }
+        }
+        if (!messages.isEmpty()) {
+            Db.saveBatch(messages);
+        }
+    }
+
+    @Override
+    public Map<String, Object> getClassStats(Long userId, Long classId) {
+        StudyClass studyClass = getClass(classId);
+
+        // 成员数
+        Long memberCount = classMemberMapper.selectCount(
+                new LambdaQueryWrapper<ClassMember>().eq(ClassMember::getClassId, classId));
+
+        // 布置练习数（EXERCISE_ASSIGNMENT 类型的帖子）
+        Long exerciseCount = classPostMapper.selectCount(
+                new LambdaQueryWrapper<ClassPost>()
+                        .eq(ClassPost::getClassId, classId)
+                        .eq(ClassPost::getPostType, "EXERCISE_ASSIGNMENT"));
+
+        // 总帖子数
+        Long postCount = classPostMapper.selectCount(
+                new LambdaQueryWrapper<ClassPost>().eq(ClassPost::getClassId, classId));
+
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("className", studyClass.getName());
+        stats.put("totalMembers", memberCount != null ? memberCount : 0);
+        stats.put("totalExercises", exerciseCount != null ? exerciseCount : 0);
+        stats.put("totalPosts", postCount != null ? postCount : 0);
+        stats.put("totalSubmissions", 0);  // 需要学生端提交后才有数据
+        stats.put("avgScore", null);
+        return stats;
+    }
+
     private String generateInviteCode() {
-        Random random = new Random();
-        return String.format("%06d", random.nextInt(1000000));
+        java.security.SecureRandom random = new java.security.SecureRandom();
+        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        StringBuilder sb = new StringBuilder(8);
+        for (int i = 0; i < 8; i++) {
+            sb.append(chars.charAt(random.nextInt(chars.length())));
+        }
+        return sb.toString();
     }
 
     private StudyClass getClass(Long classId) {
@@ -274,13 +467,19 @@ public class StudyClassServiceImpl implements StudyClassService {
     }
 
     private ClassVO toVO(StudyClass studyClass, Long userId) {
+        return toVO(studyClass, userId, null);
+    }
+
+    private ClassVO toVO(StudyClass studyClass, Long userId, Map<Long, SysUser> creatorMap) {
         ClassVO vo = new ClassVO();
         vo.setId(studyClass.getId());
         vo.setName(studyClass.getName());
         vo.setDescription(studyClass.getDescription());
         vo.setInviteCode(studyClass.getInviteCode());
         vo.setCreatorId(studyClass.getCreatorId());
-        SysUser creator = sysUserMapper.selectById(studyClass.getCreatorId());
+        SysUser creator = creatorMap != null
+                ? creatorMap.get(studyClass.getCreatorId())
+                : sysUserMapper.selectById(studyClass.getCreatorId());
         vo.setCreatorName(creator != null ? creator.getNickname() : "");
         vo.setMemberCount(studyClass.getMemberCount());
         vo.setIsOwner(studyClass.getCreatorId().equals(userId) ? 1 : 0);

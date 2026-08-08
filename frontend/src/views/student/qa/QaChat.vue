@@ -4,7 +4,12 @@
       <template #header>
         <div class="panel-header">
           <span>最近会话</span>
-          <el-button type="primary" size="small" @click="createSession">新建对话</el-button>
+          <div class="panel-header-actions">
+            <el-button size="small" :type="manageMode ? 'warning' : 'default'" @click="toggleManageMode">
+              {{ manageMode ? '取消' : '管理' }}
+            </el-button>
+            <el-button type="primary" size="small" @click="createSession" :disabled="manageMode">新建对话</el-button>
+          </div>
         </div>
         <el-input v-model="keyword" placeholder="搜索会话..." @input="debounceSearch" clearable style="margin-top: 8px;" />
       </template>
@@ -14,18 +19,49 @@
           v-for="item in sessions"
           :key="item.id"
           class="session-item"
-          :class="{ active: item.id === activeSessionId }"
+          :class="{ active: item.id === activeSessionId && !manageMode }"
         >
-          <div class="session-content" @click="openSession(item.id)">
-            <div class="session-title">{{ item.title || '新对话' }}</div>
+          <el-checkbox
+            v-if="manageMode"
+            :model-value="selectedSessions.includes(item.id)"
+            @change="toggleSessionSelection(item.id)"
+            @click.stop
+            class="session-checkbox"
+          />
+          <div class="session-content" @click="manageMode ? toggleSessionSelection(item.id) : openSession(item.id)">
+            <template v-if="renamingSessionId === item.id">
+              <el-input
+                v-model="renameTitle"
+                size="small"
+                @keyup.enter="confirmRename(item.id)"
+                @keyup.escape="cancelRename"
+                @blur="confirmRename(item.id)"
+                @click.stop
+                ref="renameInputRef"
+              />
+            </template>
+            <template v-else>
+              <div class="session-title">{{ item.title || '新对话' }}</div>
+            </template>
             <div class="session-meta">
               <span>{{ item.subjectName || '未识别学科' }}</span>
               <span>{{ formatTime(item.lastMessageAt || item.createTime) }}</span>
             </div>
           </div>
-          <el-popconfirm title="确定删除该会话吗？" @confirm="deleteSession(item.id)">
+          <div v-if="!manageMode" class="session-actions">
+            <el-button link type="primary" size="small" class="rename-btn" @click.stop="startRename(item)" title="重命名">编辑</el-button>
+            <el-popconfirm title="确定删除该会话吗？" @confirm="deleteSession(item.id)">
+              <template #reference>
+                <el-button link type="danger" size="small" class="delete-btn">删除</el-button>
+              </template>
+            </el-popconfirm>
+          </div>
+        </div>
+        <div v-if="manageMode && selectedSessions.length > 0" class="batch-delete-bar">
+          <span class="batch-count">已选 {{ selectedSessions.length }} 个会话</span>
+          <el-popconfirm title="确定批量删除选中的会话吗？" @confirm="batchDeleteSessions">
             <template #reference>
-              <el-button link type="danger" size="small" class="delete-btn">删除</el-button>
+              <el-button type="danger" size="small">批量删除</el-button>
             </template>
           </el-popconfirm>
         </div>
@@ -83,6 +119,11 @@
                 />
                 <span v-else class="message-text">{{ item.content }}</span>
               </div>
+              <div v-if="item.role === 'assistant' && !item.failed && !item.stopped" class="message-actions">
+                <button class="copy-btn" @click="copyMessage(item.content)" title="复制">
+                  📋
+                </button>
+              </div>
               <div class="message-footer">
                 <span>{{ item.subjectName || '未识别学科' }}</span>
                 <span>{{ formatTime(item.createTime) }}</span>
@@ -130,12 +171,12 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, onBeforeUnmount, shallowRef, triggerRef } from 'vue'
+import { computed, nextTick, onMounted, ref, onBeforeUnmount, shallowRef } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
-import { createQaSessionApi, listQaMessagesApi, listQaSessionsApi, streamQaMessageApi, deleteQaSessionApi, exportQaSessionApi } from '../../../api/qa'
+import { createQaSessionApi, listQaMessagesApi, listQaSessionsApi, streamQaMessageApi, deleteQaSessionApi, deleteQaSessionsApi, exportQaSessionApi, renameQaSessionApi } from '../../../api/qa'
 import { listEnabledSubjectsApi } from '../../../api/subject'
 import { startStudySessionApi, endStudySessionApi } from '../../../api/studyrecord'
 
@@ -156,6 +197,10 @@ const streamingSubjectName = ref('')
 const isStreaming = ref(false)
 const keyword = ref('')
 const messageKeyword = ref('')
+const renamingSessionId = ref(null)
+const renameTitle = ref('')
+const manageMode = ref(false)
+const selectedSessions = ref([])
 const messageListRef = ref(null)
 let searchTimer = null
 let scrollFrameId = null
@@ -200,6 +245,15 @@ const displayedMessages = computed(() => {
   const keywordText = messageKeyword.value.toLowerCase()
   return messages.value.filter(item => (item.content || '').toLowerCase().includes(keywordText))
 })
+
+const copyMessage = async (content) => {
+  try {
+    await navigator.clipboard.writeText(content)
+    ElMessage.success('已复制到剪贴板')
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
 
 const renderMarkdown = (content) => {
   const source = content || ''
@@ -375,6 +429,72 @@ const deleteSession = async (sessionId) => {
     ElMessage.success('删除成功')
   } catch (error) {
     ElMessage.error(error.message || '删除失败')
+  }
+}
+
+const startRename = (session) => {
+  renamingSessionId.value = session.id
+  renameTitle.value = session.title || ''
+}
+
+const cancelRename = () => {
+  renamingSessionId.value = null
+  renameTitle.value = ''
+}
+
+const confirmRename = async (sessionId) => {
+  const title = renameTitle.value.trim()
+  if (!title) {
+    ElMessage.warning('标题不能为空')
+    return
+  }
+  try {
+    await renameQaSessionApi(sessionId, title)
+    const session = sessions.value.find(item => item.id === sessionId)
+    if (session) {
+      session.title = title
+    }
+    ElMessage.success('重命名成功')
+  } catch (error) {
+    ElMessage.error(error.message || '重命名失败')
+  } finally {
+    cancelRename()
+  }
+}
+
+const toggleManageMode = () => {
+  manageMode.value = !manageMode.value
+  if (!manageMode.value) {
+    selectedSessions.value = []
+  }
+}
+
+const toggleSessionSelection = (sessionId) => {
+  const index = selectedSessions.value.indexOf(sessionId)
+  if (index >= 0) {
+    selectedSessions.value.splice(index, 1)
+  } else {
+    selectedSessions.value.push(sessionId)
+  }
+}
+
+const batchDeleteSessions = async () => {
+  if (selectedSessions.value.length === 0) return
+  try {
+    await deleteQaSessionsApi(selectedSessions.value)
+    sessions.value = sessions.value.filter(item => !selectedSessions.value.includes(item.id))
+    if (selectedSessions.value.includes(activeSessionId.value)) {
+      if (sessions.value.length > 0) {
+        await openSession(sessions.value[0].id)
+      } else {
+        await createSession()
+      }
+    }
+    ElMessage.success('批量删除成功')
+    selectedSessions.value = []
+    manageMode.value = false
+  } catch (error) {
+    ElMessage.error(error.message || '批量删除失败')
   }
 }
 
@@ -653,6 +773,12 @@ onBeforeUnmount(async () => {
   gap: 12px;
 }
 
+.panel-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .session-list {
   display: flex;
   flex-direction: column;
@@ -668,6 +794,27 @@ onBeforeUnmount(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.session-checkbox {
+  flex-shrink: 0;
+}
+
+.batch-delete-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  margin-top: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+}
+
+.batch-count {
+  font-size: 13px;
+  color: #ef4444;
+  font-weight: 500;
 }
 
 .session-item.active {
@@ -696,6 +843,17 @@ onBeforeUnmount(async () => {
 }
 
 .delete-btn {
+  flex-shrink: 0;
+}
+
+.session-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.rename-btn {
   flex-shrink: 0;
 }
 
@@ -855,6 +1013,27 @@ onBeforeUnmount(async () => {
   gap: 12px;
   font-size: 12px;
   opacity: 0.8;
+}
+
+.message-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 4px;
+}
+
+.copy-btn {
+  background: none;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 2px 8px;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.copy-btn:hover {
+  background-color: #f5f7fa;
+  border-color: #409eff;
 }
 
 .composer {

@@ -28,8 +28,11 @@ public class CacheConfig {
     /** 邮箱 OTP 缓存：TTL 5 分钟，最多缓存 10000 条 */
     public static final String CACHE_EMAIL_OTP = "email-otp-cache";
 
+    /** 已轮换作废的 refreshToken 黑名单：TTL 与 refresh token 有效期一致，最多缓存 10000 条 */
+    public static final String CACHE_REVOKED_REFRESH_TOKENS = "revoked-refresh-tokens";
+
     @Bean
-    public CacheManager cacheManager() {
+    public CacheManager cacheManager(JwtProperties jwtProperties) {
         CaffeineCache studentDashboard = new CaffeineCache(
                 CACHE_STUDENT_DASHBOARD,
                 Caffeine.newBuilder()
@@ -65,8 +68,16 @@ public class CacheConfig {
                         .maximumSize(10000)
                         .build());
 
+        CaffeineCache revokedRefreshTokens = new CaffeineCache(
+                CACHE_REVOKED_REFRESH_TOKENS,
+                Caffeine.newBuilder()
+                        .expireAfterWrite(jwtProperties.getRefreshExpirationSeconds(), TimeUnit.SECONDS)
+                        .maximumSize(10000)
+                        .build());
+
         SimpleCacheManager manager = new SimpleCacheManager();
-        manager.setCaches(List.of(studentDashboard, adminDashboard, weakPointAnalysis, captchaCache, emailOtpCache));
+        manager.setCaches(List.of(studentDashboard, adminDashboard, weakPointAnalysis, captchaCache,
+                emailOtpCache, revokedRefreshTokens));
         return manager;
     }
 }

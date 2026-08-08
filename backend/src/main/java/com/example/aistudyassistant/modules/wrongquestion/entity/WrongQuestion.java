@@ -18,6 +18,12 @@ public class WrongQuestion {
     private Long subjectId;
     private String subjectName;
     private String questionType;
+    /** 原题所属知识点文本，用于错题重做时回填到 exercise_record 的 topic。 */
+    private String topic;
+    /** 原题难度文本，用于错题重做时回填到 exercise_record 的 difficulty。 */
+    private String difficulty;
+    /** 对应 knowledge_point.id，为空表示尚未完成知识点规范化。 */
+    private Long knowledgePointId;
     private String stemMd5;
     private String questionStem;
     private String userAnswer;

@@ -46,6 +46,11 @@ public class KnowledgePointController {
         return ApiResponse.success(knowledgePointService.create(request));
     }
 
+    @PostMapping("/admin/knowledge-points/generate")
+    public ApiResponse<List<KnowledgePoint>> generate(@RequestParam Long subjectId) {
+        return ApiResponse.success(knowledgePointService.generateWithAi(subjectId));
+    }
+
     @PutMapping("/admin/knowledge-points/{id}")
     public ApiResponse<KnowledgePoint> update(@PathVariable Long id,
                                               @Valid @RequestBody KnowledgePointSaveRequest request) {

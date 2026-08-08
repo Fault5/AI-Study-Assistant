@@ -86,10 +86,11 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../../../store/auth'
 import { updateProfileApi, changePasswordApi, uploadAvatarApi } from '../../../api/user'
+import { currentUserApi } from '../../../api/auth'
 
 const authStore = useAuthStore()
 
@@ -97,6 +98,18 @@ const profileForm = ref({ nickname: authStore.user?.nickname || '', email: '', p
 const passwordForm = ref({ oldPassword: '', newPassword: '' })
 const profileLoading = ref(false)
 const passwordLoading = ref(false)
+
+onMounted(async () => {
+  try {
+    const res = await currentUserApi()
+    const user = res.data
+    profileForm.value.nickname = user.nickname || ''
+    profileForm.value.email = user.email || ''
+    profileForm.value.phone = user.phone || ''
+  } catch {
+    // fallback: keep defaults from authStore
+  }
+})
 
 // 头像相关
 const fileInputRef = ref(null)

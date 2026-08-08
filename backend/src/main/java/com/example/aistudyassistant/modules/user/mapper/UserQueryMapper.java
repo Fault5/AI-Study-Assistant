@@ -11,7 +11,7 @@ import java.util.List;
 public interface UserQueryMapper {
 
     @Select("""
-            SELECT u.id AS userId, u.username, u.nickname, u.avatar_url AS avatarUrl, r.code AS roleCode
+            SELECT u.id AS userId, u.username, u.nickname, u.avatar_url AS avatarUrl, r.code AS roleCode, u.email, u.phone
             FROM sys_user u
             LEFT JOIN sys_user_role ur ON ur.user_id = u.id
             LEFT JOIN sys_role r ON r.id = ur.role_id

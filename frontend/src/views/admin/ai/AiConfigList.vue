@@ -11,6 +11,12 @@
       <el-table-column prop="name" label="名称" />
       <el-table-column prop="provider" label="供应商" />
       <el-table-column prop="modelName" label="模型" />
+      <el-table-column label="Embedding">
+        <template #default="scope">
+          <span v-if="scope.row.embeddingModel">{{ scope.row.embeddingModel }}</span>
+          <el-tag v-else type="info" size="small">未配置</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column prop="baseUrl" label="Base URL" />
       <el-table-column prop="enabled" label="状态">
         <template #default="scope">
@@ -36,6 +42,15 @@
       <el-form-item label="Base URL"><el-input v-model="form.baseUrl" placeholder="如 https://api.openai.com/v1" /></el-form-item>
       <el-form-item label="API Key"><el-input v-model="form.apiKey" type="password" show-password /></el-form-item>
       <el-form-item label="模型名"><el-input v-model="form.modelName" placeholder="如 gpt-4o-mini / deepseek-chat / qwen-max" /></el-form-item>
+      <el-form-item label="Embedding模型">
+        <el-input v-model="form.embeddingModel" placeholder="可选，用于文档检索（RAG），如 embedding-3" />
+      </el-form-item>
+      <el-form-item label="Embedding Base URL">
+        <el-input v-model="form.embeddingBaseUrl" placeholder="可选，embedding 供应商与聊天不同时才需填写，如 https://open.bigmodel.cn/api/paas/v4" />
+      </el-form-item>
+      <el-form-item label="Embedding API Key">
+        <el-input v-model="form.embeddingApiKey" type="password" show-password placeholder="可选，为空则复用上方 API Key" />
+      </el-form-item>
       <el-form-item label="温度"><el-input-number v-model="form.temperature" :min="0" :max="2" :step="0.1" /></el-form-item>
       <el-form-item label="最大Token"><el-input-number v-model="form.maxTokens" :min="1" :max="8192" /></el-form-item>
       <el-form-item label="启用"><el-switch v-model="enabledSwitch" /></el-form-item>
@@ -57,7 +72,7 @@ import { enableAiConfigApi, listAiConfigsApi, saveAiConfigApi, testAiConfigApi, 
 const list = ref([])
 const visible = ref(false)
 const enabledSwitch = ref(false)
-const emptyForm = () => ({ id: null, name: '', provider: '', baseUrl: '', apiKey: '', modelName: '', temperature: 0.7, maxTokens: 2048, enabled: 0, remark: '' })
+const emptyForm = () => ({ id: null, name: '', provider: '', baseUrl: '', apiKey: '', modelName: '', embeddingModel: '', embeddingBaseUrl: '', embeddingApiKey: '', temperature: 0.7, maxTokens: 2048, enabled: 0, remark: '' })
 const form = reactive(emptyForm())
 
 const loadData = async () => {

@@ -3,6 +3,7 @@ package com.example.aistudyassistant.modules.wrongquestion.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.toolkit.Db;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.util.DigestUtils;
@@ -29,6 +30,8 @@ import com.example.aistudyassistant.modules.wrongquestion.mapper.WrongQuestionMa
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -45,6 +48,7 @@ import java.util.stream.Collectors;
 @Service
 public class WrongQuestionService {
 
+    private static final Logger log = LoggerFactory.getLogger(WrongQuestionService.class);
     private static final String TYPE_ESSAY = "简答题";
     private static final int[] INTERVALS = {1, 2, 4, 7, 15, 30};
     private static final int EXPORT_LIMIT = 5_000;
@@ -147,9 +151,10 @@ public class WrongQuestionService {
     }
 
     @Transactional
-    @CacheEvict(value = CacheConfig.CACHE_WEAK_POINT_ANALYSIS, key = "#wrongQuestion.userId")
+    @CacheEvict(value = {CacheConfig.CACHE_STUDENT_DASHBOARD, CacheConfig.CACHE_WEAK_POINT_ANALYSIS},
+            key = "#wrongQuestion.userId")
     public void createWrongQuestion(WrongQuestion wrongQuestion) {
-        String stemMd5 = computeStemMd5(wrongQuestion.getUserId(), wrongQuestion.getQuestionStem());
+        String stemMd5 = computeStemMd5(wrongQuestion.getUserId(), wrongQuestion.getQuestionStem(), wrongQuestion.getQuestionType());
         wrongQuestion.setStemMd5(stemMd5);
 
         WrongQuestion existing = wrongQuestionMapper.selectOne(
@@ -165,6 +170,13 @@ public class WrongQuestionService {
                     .set(WrongQuestion::getMastered, 0)
                     .set(WrongQuestion::getUserAnswer, wrongQuestion.getUserAnswer())
                     .set(WrongQuestion::getSourceExerciseId, wrongQuestion.getSourceExerciseId())
+                    // 补全 topic/difficulty/kp_id：旧数据这些字段为空，再次错时顺带补上
+                    .set(StringUtils.hasText(wrongQuestion.getTopic()),
+                            WrongQuestion::getTopic, wrongQuestion.getTopic())
+                    .set(StringUtils.hasText(wrongQuestion.getDifficulty()),
+                            WrongQuestion::getDifficulty, wrongQuestion.getDifficulty())
+                    .set(wrongQuestion.getKnowledgePointId() != null,
+                            WrongQuestion::getKnowledgePointId, wrongQuestion.getKnowledgePointId())
                     .set(WrongQuestion::getReviewCount, 0)
                     .set(WrongQuestion::getNextReviewDate, LocalDate.now().plusDays(1)));
         } else {
@@ -175,8 +187,8 @@ public class WrongQuestionService {
         }
     }
 
-    private String computeStemMd5(Long userId, String questionStem) {
-        String key = userId + ":" + (questionStem == null ? "" : questionStem);
+    private String computeStemMd5(Long userId, String questionStem, String questionType) {
+        String key = userId + ":" + (questionType == null ? "" : questionType) + ":" + (questionStem == null ? "" : questionStem);
         return DigestUtils.md5DigestAsHex(key.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -207,7 +219,11 @@ public class WrongQuestionService {
 
         List<WrongQuestionRedoResponse.RedoResultItem> results = new ArrayList<>();
         List<Long> exerciseIds = new ArrayList<>();
+        List<ExerciseRecord> pendingRecords = new ArrayList<>();
         int correctCount = 0;
+        // 本批是否产生了"复习进度推进"（答对且不是重做已掌握的题）：
+        // 只有推进才发积分，堵死"反复重做已掌握错题刷分"的通道
+        boolean anyProgress = false;
 
         for (int i = 0; i < wrongQuestions.size(); i++) {
             WrongQuestion wq = wrongQuestions.get(i);
@@ -244,22 +260,28 @@ public class WrongQuestionService {
 
             if (correct) {
                 correctCount++;
-                // 推进间隔重复进度
-                int currentReviewCount = wq.getReviewCount() == null ? 0 : wq.getReviewCount();
-                int newReviewCount = currentReviewCount + 1;
-                LambdaUpdateWrapper<WrongQuestion> correctUpdate = new LambdaUpdateWrapper<WrongQuestion>()
-                        .eq(WrongQuestion::getId, wq.getId());
-                if (newReviewCount >= INTERVALS.length) {
-                    // 已完成所有复习阶段，标记为已掌握
-                    correctUpdate.set(WrongQuestion::getMastered, 1)
-                            .set(WrongQuestion::getReviewCount, newReviewCount)
-                            .set(WrongQuestion::getNextReviewDate, null);
+                boolean alreadyMastered = wq.getMastered() != null && wq.getMastered() == 1;
+                if (alreadyMastered) {
+                    // 已掌握的错题重做答对：状态保持不变，防止重复练习把掌握状态重置回未掌握
                 } else {
-                    correctUpdate.set(WrongQuestion::getMastered, 0)
-                            .set(WrongQuestion::getReviewCount, newReviewCount)
-                            .set(WrongQuestion::getNextReviewDate, LocalDate.now().plusDays(INTERVALS[newReviewCount]));
+                    anyProgress = true;
+                    // 推进间隔重复进度
+                    int currentReviewCount = wq.getReviewCount() == null ? 0 : wq.getReviewCount();
+                    int newReviewCount = currentReviewCount + 1;
+                    LambdaUpdateWrapper<WrongQuestion> correctUpdate = new LambdaUpdateWrapper<WrongQuestion>()
+                            .eq(WrongQuestion::getId, wq.getId());
+                    if (newReviewCount >= INTERVALS.length) {
+                        // 已完成所有复习阶段，标记为已掌握
+                        correctUpdate.set(WrongQuestion::getMastered, 1)
+                                .set(WrongQuestion::getReviewCount, newReviewCount)
+                                .set(WrongQuestion::getNextReviewDate, null);
+                    } else {
+                        correctUpdate.set(WrongQuestion::getMastered, 0)
+                                .set(WrongQuestion::getReviewCount, newReviewCount)
+                                .set(WrongQuestion::getNextReviewDate, LocalDate.now().plusDays(INTERVALS[newReviewCount]));
+                    }
+                    wrongQuestionMapper.update(null, correctUpdate);
                 }
-                wrongQuestionMapper.update(null, correctUpdate);
             } else {
                 // 答错：重置复习进度
                 wrongQuestionMapper.update(null, new LambdaUpdateWrapper<WrongQuestion>()
@@ -269,14 +291,17 @@ public class WrongQuestionService {
                         .set(WrongQuestion::getMastered, 0));
             }
 
-            // 创建 ExerciseRecord
+            // 构建 ExerciseRecord，先收集，稍后统一插入
             ExerciseRecord record = new ExerciseRecord();
             record.setUserId(userId);
             record.setSubjectId(wq.getSubjectId());
             record.setSubjectName(wq.getSubjectName());
-            record.setTopic("错题重做");
+            // 继承原题的 topic 和 difficulty，使重做成绩能正确回流到知识点掌握度
+            // 旧数据可能没有 topic，fallback 到"错题重做"
+            record.setTopic(StringUtils.hasText(wq.getTopic()) ? wq.getTopic() : "错题重做");
             record.setQuestionType(type);
-            record.setDifficulty("中等");
+            record.setDifficulty(StringUtils.hasText(wq.getDifficulty()) ? wq.getDifficulty() : "中等");
+            record.setKnowledgePointId(wq.getKnowledgePointId());  // 继承知识点外键
             record.setQuestionIndex(i + 1);
             record.setQuestionStem(wq.getQuestionStem());
             record.setOptionsJson(optionsJson);
@@ -286,8 +311,7 @@ public class WrongQuestionService {
             record.setAnalysis(analysis);
             record.setScore(score);
             record.setEvaluationComment(evaluationComment);
-            exerciseRecordMapper.insert(record);
-            exerciseIds.add(record.getId());
+            pendingRecords.add(record);
 
             List<ExerciseOptionResponse> options = parseOptionsJson(optionsJson);
             WrongQuestionRedoResponse.RedoResultItem item =
@@ -300,10 +324,21 @@ public class WrongQuestionService {
             item.setCorrectAnswer(correctAnswer);
             item.setAnalysis(analysis);
             item.setCorrect(correct);
-            item.setExerciseRecordId(record.getId());
+            // exerciseRecordId 在批量插入后回填
             item.setScore(TYPE_ESSAY.equals(type) ? score : null);
             item.setEvaluationComment(evaluationComment);
             results.add(item);
+        }
+
+        // 批量插入 ExerciseRecord
+        Db.saveBatch(pendingRecords);
+        for (ExerciseRecord record : pendingRecords) {
+            exerciseIds.add(record.getId());
+        }
+
+        // 回填 exerciseRecordId 到结果项
+        for (int i = 0; i < results.size() && i < pendingRecords.size(); i++) {
+            results.get(i).setExerciseRecordId(pendingRecords.get(i).getId());
         }
 
         // 统一设置 paperId 为第一条 exercise_record 的 id
@@ -332,8 +367,10 @@ public class WrongQuestionService {
         }
         studyRecordService.save(studyRecord);
 
-        // 添加错题重做积分奖励
-        pointsService.addPoints(userId, 3, "EXERCISE", paperId, "错题重做奖励");
+        // 错题重做积分奖励：仅当本批产生了复习进度推进时才发放
+        if (anyProgress) {
+            pointsService.addPoints(userId, 3, "EXERCISE", paperId, "错题重做奖励");
+        }
 
         // 检查练习成就
         int exerciseCount = studyRecordService.countExerciseRecords(userId);
@@ -553,6 +590,50 @@ public class WrongQuestionService {
         return wrongQuestionMapper.selectList(wrapper);
     }
 
+    public List<Map<String, String>> generateFlashcards(Long userId, Long subjectId) {
+        LambdaQueryWrapper<WrongQuestion> wrapper = new LambdaQueryWrapper<WrongQuestion>()
+                .eq(WrongQuestion::getUserId, userId)
+                .eq(WrongQuestion::getMastered, 0)
+                .eq(subjectId != null, WrongQuestion::getSubjectId, subjectId)
+                .orderByDesc(WrongQuestion::getWrongCount)
+                .last("LIMIT 10");
+        List<WrongQuestion> wrongQuestions = wrongQuestionMapper.selectList(wrapper);
+
+        if (wrongQuestions.isEmpty()) {
+            return List.of();
+        }
+
+        StringBuilder prompt = new StringBuilder("请根据以下错题，为每道题生成一张学习闪卡。闪卡正面是题目（不含答案），背面是正确答案和简要解析。\n\n");
+        for (int i = 0; i < wrongQuestions.size(); i++) {
+            WrongQuestion wq = wrongQuestions.get(i);
+            prompt.append("题目").append(i + 1).append("：").append(wq.getQuestionStem()).append("\n");
+            if (StringUtils.hasText(wq.getCorrectAnswer())) {
+                prompt.append("正确答案：").append(wq.getCorrectAnswer()).append("\n");
+            }
+            prompt.append("\n");
+        }
+        prompt.append("请输出JSON数组，每个元素包含\"front\"（闪卡正面）和\"back\"（闪卡背面）字段。只输出JSON，不要其他内容。");
+
+        try {
+            String aiContent = aiClientService.chat(prompt.toString());
+            // 提取首个 [ 到末尾 ] 的子串，避免 AI 返回多余文本导致解析失败
+            String jsonStr = extractJsonArray(aiContent);
+            List<Map<String, String>> flashcards = objectMapper.readValue(
+                jsonStr,
+                new TypeReference<List<Map<String, String>>>() {});
+            return flashcards;
+        } catch (Exception e) {
+            log.warn("闪卡生成失败", e);
+            return wrongQuestions.stream().map(wq -> {
+                Map<String, String> card = new LinkedHashMap<>();
+                card.put("front", wq.getQuestionStem());
+                card.put("back", "答案：" + (wq.getCorrectAnswer() != null ? wq.getCorrectAnswer() : "见解析")
+                        + "\n" + (wq.getAnalysis() != null ? wq.getAnalysis() : ""));
+                return card;
+            }).toList();
+        }
+    }
+
     private List<ExerciseOptionResponse> parseOptionsJson(String optionsJson) {
         if (!StringUtils.hasText(optionsJson)) {
             return null;
@@ -560,7 +641,26 @@ public class WrongQuestionService {
         try {
             return objectMapper.readValue(optionsJson, new TypeReference<List<ExerciseOptionResponse>>() {});
         } catch (Exception e) {
+            log.warn("选项 JSON 解析失败", e);
             return null;
         }
+    }
+
+    /**
+     * 从 AI 返回内容中提取 JSON 数组子串，处理 markdown 代码块和多余文本
+     */
+    private String extractJsonArray(String content) {
+        if (!StringUtils.hasText(content)) {
+            return "[]";
+        }
+        String cleaned = content.trim();
+        // 去除 markdown 代码块标记
+        cleaned = cleaned.replaceAll("```json\\s*", "").replaceAll("```\\s*", "").trim();
+        int start = cleaned.indexOf('[');
+        int end = cleaned.lastIndexOf(']');
+        if (start >= 0 && end > start) {
+            return cleaned.substring(start, end + 1);
+        }
+        return cleaned;
     }
 }

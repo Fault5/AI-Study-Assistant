@@ -73,18 +73,22 @@ const routes = [
     meta: { requiresAuth: true, roles: ['USER', 'ADMIN'] },
     children: [
       { path: 'dashboard', component: () => import('../views/student/dashboard/Index.vue') },
+      { path: 'today', component: () => import('../views/student/plan/TodayPlan.vue') },
       { path: 'qa', component: () => import('../views/student/qa/QaChat.vue') },
       { path: 'exercise', component: () => import('../views/student/exercise/ExerciseCenter.vue') },
       { path: 'wrong', component: () => import('../views/student/wrong/WrongBook.vue') },
       { path: 'summary', component: () => import('../views/student/summary/SummaryCenter.vue') },
+      { path: 'goal', component: () => import('../views/student/goal/GoalCenter.vue') },
       { path: 'record', component: () => import('../views/student/record/RecordList.vue') },
       { path: 'profile', component: () => import('../views/student/profile/ProfileCenter.vue') },
       { path: 'documents', component: () => import('../views/student/document/DocumentCenter.vue') },
+      { path: 'review', component: () => import('../views/student/review/ReviewCenter.vue') },
       { path: 'messages', component: () => import('../views/student/message/MessageCenter.vue') },
       { path: 'points', component: () => import('../views/student/points/PointsCenter.vue') },
       { path: 'class', component: () => import('../views/student/class/ClassList.vue') },
       { path: 'class/:id', component: () => import('../views/student/class/ClassDetail.vue') },
-      { path: 'class/:id/community', component: () => import('../views/student/class/ClassCommunity.vue') }
+      { path: 'class/:id/community', component: () => import('../views/student/class/ClassCommunity.vue') },
+      { path: 'agent', component: () => import('../views/student/agent/AgentChat.vue') }
     ]
   },
   {
@@ -126,6 +130,13 @@ router.beforeEach((to, from, next) => {
 
   if (to.meta.public) {
     next()
+    return
+  }
+
+  // Deny-by-default: require explicit meta.public or meta.requiresAuth
+  if (!to.meta.requiresAuth && !to.meta.public) {
+    authStore.clearAuth()
+    next('/login')
     return
   }
 

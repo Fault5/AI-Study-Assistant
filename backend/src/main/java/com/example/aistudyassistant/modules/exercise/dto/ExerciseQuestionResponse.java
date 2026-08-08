@@ -13,6 +13,8 @@ import java.util.List;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class ExerciseQuestionResponse {
     private Integer index;
+    /** 题库中的题目 id（AI 生成后已沉淀入库）；null 表示本次是未入库存活题 */
+    private Long questionId;
     private String type;
     private String stem;
     private List<ExerciseOptionResponse> options;

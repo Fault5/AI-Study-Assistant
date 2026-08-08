@@ -11,6 +11,8 @@ import com.example.aistudyassistant.modules.points.mapper.LevelConfigMapper;
 import com.example.aistudyassistant.modules.points.mapper.PointLogMapper;
 import com.example.aistudyassistant.modules.points.mapper.PointsMapper;
 import com.example.aistudyassistant.modules.points.service.PointsService;
+import com.example.aistudyassistant.modules.achievement.service.AchievementService;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -29,13 +31,16 @@ public class PointsServiceImpl implements PointsService {
     private final PointsMapper pointsMapper;
     private final PointLogMapper pointLogMapper;
     private final LevelConfigMapper levelConfigMapper;
+    private final AchievementService achievementService;
 
     public PointsServiceImpl(PointsMapper pointsMapper,
                              PointLogMapper pointLogMapper,
-                             LevelConfigMapper levelConfigMapper) {
+                             LevelConfigMapper levelConfigMapper,
+                             @Lazy AchievementService achievementService) {
         this.pointsMapper = pointsMapper;
         this.pointLogMapper = pointLogMapper;
         this.levelConfigMapper = levelConfigMapper;
+        this.achievementService = achievementService;
     }
 
     @Override
@@ -78,6 +83,18 @@ public class PointsServiceImpl implements PointsService {
     public void addPoints(Long userId, Integer points, String type, Long bizId, String description) {
         if (points <= 0) return;
 
+        // 幂等：同一 (user, type, bizId) 只加一次积分。
+        // 防止接口重复调用（如反复"标记掌握"）刷积分；bizId 为空（如打卡类）不做幂等。
+        if (bizId != null) {
+            Long existing = pointLogMapper.selectCount(new LambdaQueryWrapper<PointLog>()
+                    .eq(PointLog::getUserId, userId)
+                    .eq(PointLog::getType, type)
+                    .eq(PointLog::getBizId, bizId));
+            if (existing != null && existing > 0) {
+                return;
+            }
+        }
+
         Points userPoints = getOrCreatePoints(userId);
         userPoints.setPoints(userPoints.getPoints() + points);
         userPoints.setTotalPoints(userPoints.getTotalPoints() + points);
@@ -92,6 +109,7 @@ public class PointsServiceImpl implements PointsService {
         pointLogMapper.insert(log);
 
         checkAndUpdateLevel(userId);
+        achievementService.checkPointsAchievements(userId, userPoints.getTotalPoints());
     }
 
     @Override

@@ -31,4 +31,7 @@ public class ExerciseSubmitRequest {
     private List<ExerciseAnswerItemRequest> answers;
 
     private Integer durationSeconds;
+
+    /** 可选：本次提交对应的每日计划明细项 id（从今日任务点进练习时带上） */
+    private Long planItemId;
 }

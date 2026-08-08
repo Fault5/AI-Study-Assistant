@@ -508,8 +508,11 @@ async function submit() {
     authStore.setAuth(payload)
     ElMessage.success('登录成功')
 
-    const navResult = await router.push(payload.roleCode === 'ADMIN' ? '/admin/dashboard' : '/student/dashboard')
-    if (navResult && !isNavigationFailure(navResult)) {
+    const homePath = payload.roleCode === 'ADMIN' ? '/admin/dashboard'
+      : payload.roleCode === 'TEACHER' ? '/teacher/dashboard'
+      : '/student/dashboard'
+    const navResult = await router.push(homePath)
+    if (isNavigationFailure(navResult)) {
       ElMessage.error('跳转失败，请刷新重试')
     }
   } catch (error) {

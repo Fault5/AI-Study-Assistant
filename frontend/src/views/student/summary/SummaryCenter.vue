@@ -32,19 +32,18 @@
       </el-scrollbar>
 
       <div class="generate-area">
-        <el-tooltip :content="generateBtnTooltip" :disabled="!generateBtnDisabled">
-          <span>
-            <el-button
-              type="primary"
-              :loading="generating"
-              :disabled="filter === 'ALL' || generateBtnDisabled"
-              @click="handleGenerate"
-              style="width: 100%"
-            >
-              {{ filter === 'WEEK' ? '周报（周日自动生成）' : filter === 'MONTH' ? '月报（月末自动生成）' : '生成' + filterLabel }}
-            </el-button>
-          </span>
-        </el-tooltip>
+        <el-button
+          type="primary"
+          :loading="generating"
+          :disabled="filter === 'ALL'"
+          @click="handleGenerate"
+          style="width: 100%"
+        >
+          {{ filter === 'WEEK' ? '生成周报' : filter === 'MONTH' ? '生成月报' : '生成' + filterLabel }}
+        </el-button>
+        <div class="generate-hint">
+          <el-text size="small" type="info">💡 系统也会在每日/每周/每月自动为您生成学习总结</el-text>
+        </div>
       </div>
     </el-card>
 
@@ -53,6 +52,9 @@
       <el-empty v-if="!summary" description="从左侧选择记录查看详情，或点击生成按钮创建总结" />
 
       <template v-else>
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 8px;">
+          <el-button type="danger" size="small" @click="handleDelete">删除此总结</el-button>
+        </div>
         <el-descriptions :column="3" border class="summary-meta">
           <el-descriptions-item label="周期类型">{{ summary.periodType }}</el-descriptions-item>
           <el-descriptions-item label="日期范围">{{ summary.startDate }} ~ {{ summary.endDate }}</el-descriptions-item>
@@ -156,7 +158,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { generateSummaryApi, listSummariesApi } from '../../../api/summary'
+import { generateSummaryApi, listSummariesApi, deleteSummaryApi } from '../../../api/summary'
 
 const route = useRoute()
 const router = useRouter()
@@ -166,18 +168,9 @@ const selectedId = ref(null)
 const summary = ref(null)
 const generating = ref(false)
 
-const today = new Date().toISOString().slice(0, 10)
-
 const filterLabel = computed(() => {
   const map = { DAY: '日报', WEEK: '周报', MONTH: '月报' }
   return map[filter.value] || ''
-})
-
-const todayDayRecord = computed(() => {
-  if (filter.value !== 'DAY') return null
-  return summaryList.value.find(
-    (item) => item.periodType === 'DAY' && item.startDate === today
-  ) || null
 })
 
 const activeSummarySubject = computed(() => summary.value?.subjectActivities?.[0] || null)
@@ -205,17 +198,6 @@ const qaReviewPrompt = computed(() => {
     return '请根据这份学习总结，帮我梳理当前最该优先突破的问题，并给出下一步建议。'
   }
   return `请结合这份学习总结，围绕“${activeSummaryTopic.value}”帮我梳理薄弱点，并给出下一步学习建议。`
-})
-
-const generateBtnDisabled = computed(() => {
-  if (filter.value === 'WEEK' || filter.value === 'MONTH') return true
-  return filter.value === 'DAY' && !!todayDayRecord.value
-})
-
-const generateBtnTooltip = computed(() => {
-  if (filter.value === 'WEEK') return '每周日自动生成'
-  if (filter.value === 'MONTH') return '每月末自动生成'
-  return generateBtnDisabled.value ? '今日已生成，无需重复生成' : ''
 })
 
 const buildSummaryQuery = () => {
@@ -261,6 +243,19 @@ const selectItem = (item) => {
   summary.value = item
 }
 
+const handleDelete = async () => {
+  if (!summary.value) return
+  try {
+    await deleteSummaryApi(summary.value.id)
+    ElMessage.success('删除成功')
+    summary.value = null
+    selectedId.value = null
+    await loadList()
+  } catch (e) {
+    ElMessage.error('删除失败')
+  }
+}
+
 const handleGenerate = async () => {
   if (filter.value === 'ALL') return
   try {
@@ -275,11 +270,7 @@ const handleGenerate = async () => {
       summaryList.value.unshift(data)
     }
 
-    if (filter.value === 'DAY' && todayDayRecord.value) {
-      ElMessage.info('今日已生成日报，已返回已有记录')
-    } else {
-      ElMessage.success('总结生成成功')
-    }
+    ElMessage.success('总结生成成功')
   } catch (e) {
     ElMessage.error(e.message || '生成总结失败')
   } finally {
@@ -379,6 +370,11 @@ onMounted(() => {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid #ebeef5;
+}
+
+.generate-hint {
+  text-align: center;
+  margin-top: 8px;
 }
 
 .summary-meta {

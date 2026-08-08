@@ -19,6 +19,7 @@ public class StudySummary {
     private LocalDate startDate;
     private LocalDate endDate;
     private String summaryContent;
+    private String suggestions;
     private String subjectActivitiesJson;
     private String focusTopicsJson;
     private Integer exerciseSessionCount;

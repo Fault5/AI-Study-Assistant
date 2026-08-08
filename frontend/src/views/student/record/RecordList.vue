@@ -13,6 +13,23 @@
       </div>
     </template>
 
+    <div class="filter-bar">
+      <el-select v-model="filterSubjectId" placeholder="筛选科目" clearable size="small" @change="loadData">
+        <el-option v-for="s in subjects" :key="s.id" :label="s.name" :value="s.id" />
+      </el-select>
+      <el-date-picker
+        v-model="filterDateRange"
+        type="daterange"
+        range-separator="至"
+        start-placeholder="开始日期"
+        end-placeholder="结束日期"
+        size="small"
+        value-format="YYYY-MM-DD"
+        @change="loadData"
+      />
+      <el-button size="small" @click="resetFilters">重置</el-button>
+    </div>
+
     <el-empty v-if="papers.length === 0 && !loading" description="暂无练习历史，先去练习中心提交一次答案吧" />
 
     <div v-else class="paper-list">
@@ -38,9 +55,7 @@
             >
               {{ paper.correctCount }} / {{ paper.questionCount }}
             </el-tag>
-            <el-icon class="arrow-icon" :class="{ 'arrow-expanded': expandedMap[paper.paperId] }">
-              <ArrowDown />
-            </el-icon>
+            <span class="arrow-icon" :class="{ 'arrow-expanded': expandedMap[paper.paperId] }">▼</span>
           </div>
         </div>
 
@@ -124,14 +139,17 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowDown } from '@element-plus/icons-vue'
 import { listExercisePapersApi } from '../../../api/exercise'
+import { listEnabledSubjectsApi } from '../../../api/subject'
 import request from '../../../api/request'
 
 const papers = ref([])
 const loading = ref(false)
 const expandedMap = ref({})
 const pagination = ref({ page: 1, size: 10, total: 0 })
+const filterSubjectId = ref(null)
+const filterDateRange = ref(null)
+const subjects = ref([])
 
 const onSizeChange = (newSize) => {
   pagination.value.size = newSize
@@ -159,10 +177,18 @@ const togglePaper = (paperId) => {
 const loadData = async () => {
   loading.value = true
   try {
-    const res = await listExercisePapersApi({
+    const params = {
       page: pagination.value.page,
       size: pagination.value.size,
-    })
+    }
+    if (filterSubjectId.value) {
+      params.subjectId = filterSubjectId.value
+    }
+    if (filterDateRange.value && filterDateRange.value.length === 2) {
+      params.startDate = filterDateRange.value[0]
+      params.endDate = filterDateRange.value[1]
+    }
+    const res = await listExercisePapersApi(params)
     const pageData = res.data || {}
     papers.value = pageData.list || []
     pagination.value.total = pageData.total || 0
@@ -174,6 +200,21 @@ const loadData = async () => {
     ElMessage.error(error.message || '加载练习历史失败')
   } finally {
     loading.value = false
+  }
+}
+
+function resetFilters() {
+  filterSubjectId.value = null
+  filterDateRange.value = null
+  loadData()
+}
+
+async function loadSubjects() {
+  try {
+    const res = await listEnabledSubjectsApi()
+    subjects.value = res.data || []
+  } catch (e) {
+    // silent
   }
 }
 
@@ -191,7 +232,10 @@ async function exportExcel() {
   }
 }
 
-onMounted(loadData)
+onMounted(() => {
+  loadSubjects()
+  loadData()
+})
 </script>
 
 <style scoped>
@@ -277,6 +321,7 @@ onMounted(loadData)
 }
 
 .arrow-icon {
+  display: inline-block;
   font-size: 14px;
   color: #909399;
   transition: transform 0.25s;
@@ -414,6 +459,14 @@ onMounted(loadData)
   background: #f5f7fa;
   padding: 8px 10px;
   border-radius: 4px;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
 }
 
 .pagination-wrap {

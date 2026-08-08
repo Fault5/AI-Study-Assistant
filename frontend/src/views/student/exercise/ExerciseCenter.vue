@@ -80,10 +80,29 @@
           <el-tag type="primary">共 {{ paper.questionCount }} 题</el-tag>
         </div>
 
+        <div class="question-nav" v-if="paper && paper.questions && paper.questions.length > 0">
+          <div class="nav-title">题目导航</div>
+          <div class="nav-grid">
+            <button
+              v-for="(q, idx) in paper.questions"
+              :key="q.index"
+              class="nav-btn"
+              :class="{
+                'nav-answered': answerMap[q.index] !== undefined && answerMap[q.index] !== '',
+                'nav-current': currentQuestionIndex === idx
+              }"
+              @click="scrollToQuestion(idx)"
+            >
+              {{ idx + 1 }}
+            </button>
+          </div>
+        </div>
+
         <div class="question-list">
           <el-card
-            v-for="question in paper.questions"
+            v-for="(question, idx) in paper.questions"
             :key="question.index"
+            :id="`question-${idx}`"
             shadow="never"
             class="question-item"
           >
@@ -197,6 +216,8 @@ const router = useRouter()
 const subjects = ref([])
 const knowledgePoints = ref([])
 const selectedKnowledgePointId = ref(null)
+/** 从今日任务点进练习时携带的计划明细项 id，提交时回传给后端驱动完成率回写 */
+const planItemId = ref(null)
 const generating = ref(false)
 const submitting = ref(false)
 const recommending = ref(false)
@@ -204,6 +225,7 @@ const paper = ref(null)
 const submitResult = ref(null)
 const EXERCISE_REVIEW_CONTEXT_KEY = 'qa.exerciseReviewContext'
 const answerMap = ref({})
+const currentQuestionIndex = ref(0)
 const questionTypes = ['选择题', '填空题', '简答题', '判断题']
 const difficulties = ['简单', '中等', '困难']
 const form = reactive({
@@ -278,6 +300,27 @@ const applyRoutePrefill = () => {
   } else if (routeQueryText.value && !form.topic.trim()) {
     form.topic = routeQueryText.value
   }
+  // 从班级练习跳转过来的预填参数
+  if (route.query.questionType && typeof route.query.questionType === 'string') {
+    const qt = route.query.questionType
+    form.questionTypes = [qt]
+  }
+  if (route.query.difficulty && typeof route.query.difficulty === 'string') {
+    form.difficulty = route.query.difficulty
+  }
+  if (route.query.questionCount) {
+    const count = Number(route.query.questionCount)
+    if (Number.isFinite(count) && count > 0) {
+      form.questionCount = Math.min(count, 20)
+    }
+  }
+  // 从今日任务跳转：记录 planItemId，提交时回传驱动计划完成率
+  if (route.query.planItemId) {
+    const pid = Number(route.query.planItemId)
+    if (Number.isFinite(pid) && pid > 0) {
+      planItemId.value = pid
+    }
+  }
 }
 
 const loadKnowledgePoints = async () => {
@@ -289,8 +332,20 @@ const loadKnowledgePoints = async () => {
   try {
     const res = await listKnowledgePointsApi(form.subjectId)
     knowledgePoints.value = res.data || []
+    prefillKnowledgePoint()
   } catch {
     knowledgePoints.value = []
+  }
+}
+
+/** 从今日任务跳转：按 query.knowledgePointId 预选知识点，自动填 topic */
+const prefillKnowledgePoint = () => {
+  const kpId = Number(route.query.knowledgePointId)
+  if (!Number.isFinite(kpId) || kpId <= 0) return
+  const point = knowledgePoints.value.find(p => p.id === kpId)
+  if (point) {
+    selectedKnowledgePointId.value = kpId
+    form.topic = point.name
   }
 }
 
@@ -349,6 +404,14 @@ const buildInitialAnswers = (questions = []) => {
   return initial
 }
 
+function scrollToQuestion(idx) {
+  currentQuestionIndex.value = idx
+  const el = document.getElementById(`question-${idx}`)
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+}
+
 const recommendConfig = async () => {
   if (!form.subjectId) {
     ElMessage.warning('请先选择学科')
@@ -394,6 +457,7 @@ const generateExercise = async () => {
     paper.value = res.data
     submitResult.value = null
     answerMap.value = buildInitialAnswers(paper.value?.questions)
+    currentQuestionIndex.value = 0
     startTimer()
     ElMessage.success('题目生成成功')
   } catch (error) {
@@ -491,6 +555,7 @@ const submitAnswers = async () => {
   }
   submitting.value = true
   try {
+    const totalQuestions = paper.value.questions.length || 1
     const res = await submitExerciseApi({
       subjectId: paper.value.subjectId,
       topic: paper.value.topic,
@@ -498,15 +563,18 @@ const submitAnswers = async () => {
       difficulty: paper.value.difficulty,
       questionCount: paper.value.questionCount,
       durationSeconds: elapsedSeconds.value,
+      planItemId: planItemId.value,
       answers: paper.value.questions.map((question) => ({
         questionIndex: question.index,
+        questionId: question.questionId || null,
         type: question.type,
         stem: question.stem,
         options: question.options || [],
         correctAnswer: question.correctAnswer,
         analysis: question.analysis,
         referenceAnswer: question.referenceAnswer,
-        userAnswer: String(answerMap.value[question.index] || '').trim()
+        userAnswer: String(answerMap.value[question.index] || '').trim(),
+        elapsedSeconds: Math.round(elapsedSeconds.value / totalQuestions)
       }))
     })
     submitResult.value = res.data
@@ -723,6 +791,78 @@ onMounted(async () => {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
+}
+
+.question-nav {
+  position: sticky;
+  top: 16px;
+  padding: 12px;
+  border: 1px solid #e4e7ed;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+  margin-bottom: 16px;
+}
+
+.nav-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 10px;
+}
+
+.nav-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nav-btn {
+  width: 36px;
+  height: 36px;
+  border: 1px solid #dcdfe6;
+  border-radius: 8px;
+  background: #f5f7fa;
+  color: #606266;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.nav-btn:hover {
+  border-color: #409eff;
+  color: #409eff;
+  background: #ecf5ff;
+}
+
+.nav-answered {
+  background: #e6f7f0;
+  border-color: #67c23a;
+  color: #67c23a;
+}
+
+.nav-answered:hover {
+  background: #d4edda;
+  border-color: #529b2e;
+  color: #529b2e;
+}
+
+.nav-current {
+  border-color: #409eff;
+  color: #fff;
+  background: #409eff;
+  box-shadow: 0 2px 6px rgba(64, 158, 255, 0.35);
+}
+
+.nav-current:hover {
+  background: #337ecc;
+  border-color: #337ecc;
+  color: #fff;
 }
 
 @media (max-width: 960px) {

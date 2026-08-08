@@ -63,7 +63,9 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
         List<WrongQuestion> wrongQuestions = wrongQuestionMapper.selectList(
                 new LambdaQueryWrapper<WrongQuestion>()
                         .in(WrongQuestion::getId, wqIds)
-                        .eq(WrongQuestion::getUserId, userId));
+                        .eq(WrongQuestion::getUserId, userId)
+                        // 已掌握的错题不再需要复习：任务生成后用户可能通过其他入口标记掌握
+                        .eq(WrongQuestion::getMastered, 0));
 
         Map<Long, ExerciseRecord> exerciseRecordMap = buildExerciseRecordMap(wrongQuestions);
 
@@ -83,13 +85,17 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
                         .le(WrongQuestion::getNextReviewDate, LocalDate.now()));
 
         for (WrongQuestion wq : dueQuestions) {
-            ReviewTask existing = reviewTaskMapper.selectOne(
+            // 去重维度必须是"这道错题的这个复习日期"，不能只看 reminded=0：
+            // 否则昨天的任务在 8 点被标记 reminded=1 后，今天 0 点会再插一条，
+            // 每天累积一条，最终同一道错题堆出上百条重复任务。
+            // nextReviewDate 只在用户重做后才推进，因此按它去重恰好等价于"每个复习周期一条任务"。
+            Long existingCount = reviewTaskMapper.selectCount(
                     new LambdaQueryWrapper<ReviewTask>()
                             .eq(ReviewTask::getUserId, userId)
                             .eq(ReviewTask::getWrongQuestionId, wq.getId())
-                            .eq(ReviewTask::getReminded, 0));
+                            .eq(ReviewTask::getScheduledAt, wq.getNextReviewDate().atStartOfDay()));
 
-            if (existing == null) {
+            if (existingCount == null || existingCount == 0) {
                 ReviewTask task = new ReviewTask();
                 task.setUserId(userId);
                 task.setWrongQuestionId(wq.getId());
@@ -114,6 +120,13 @@ public class ReviewTaskServiceImpl implements ReviewTaskService {
         for (ReviewTask task : dueTasks) {
             WrongQuestion wq = wrongQuestionMapper.selectById(task.getWrongQuestionId());
             if (wq == null || !wq.getUserId().equals(task.getUserId())) {
+                continue;
+            }
+            if (wq.getMastered() != null && wq.getMastered() == 1) {
+                // 已掌握的错题无需提醒；标记已提醒，避免每轮重复扫描
+                task.setReminded(1);
+                task.setRemindedAt(now);
+                reviewTaskMapper.updateById(task);
                 continue;
             }
 

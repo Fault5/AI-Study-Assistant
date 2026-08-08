@@ -2,7 +2,7 @@
   <div class="admin-dashboard">
     <el-row :gutter="18" class="animate-fade-up">
       <el-col :span="4" v-for="(card, i) in statCards" :key="card.label">
-        <div class="stat-card" :style="{ '--delay': i * 0.07 + 's', '--glow': card.glow }">
+        <div class="stat-card" :class="{ 'is-clickable': card.link }" :style="{ '--delay': i * 0.07 + 's', '--glow': card.glow }" @click="card.link && $router.push(card.link)">
           <div class="stat-card-icon" :style="{ background: card.gradient }">{{ card.icon }}</div>
           <div class="stat-card-body">
             <div class="stat-card-value">{{ card.value }}</div>
@@ -263,8 +263,8 @@ const todayDateStr = computed(() => {
 })
 
 const statCards = computed(() => [
-  { icon: '👥', label: '总用户数', value: stats.value.totalUsers, gradient: 'linear-gradient(135deg,#6366f1,#818cf8)', glow: 'rgba(99,102,241,0.3)', sub: `${stats.value.studentCount}学生/${stats.value.teacherCount}老师` },
-  { icon: '🏫', label: '班级总数', value: stats.value.totalClasses, gradient: 'linear-gradient(135deg,#2563eb,#60a5fa)', glow: 'rgba(37,99,235,0.3)', sub: `${stats.value.totalClassMembers}名成员` },
+  { icon: '👥', label: '总用户数', value: stats.value.totalUsers, gradient: 'linear-gradient(135deg,#6366f1,#818cf8)', glow: 'rgba(99,102,241,0.3)', sub: `${stats.value.studentCount}学生/${stats.value.teacherCount}老师`, link: '/admin/users' },
+  { icon: '🏫', label: '班级总数', value: stats.value.totalClasses, gradient: 'linear-gradient(135deg,#2563eb,#60a5fa)', glow: 'rgba(37,99,235,0.3)', sub: `${stats.value.totalClassMembers}名成员`, link: '/admin/class' },
   { icon: '💬', label: '今日问答', value: stats.value.todayQaCount, gradient: 'linear-gradient(135deg,#0ea5e9,#38bdf8)', glow: 'rgba(14,165,233,0.3)', sub: '次' },
   { icon: '📝', label: '今日练习', value: stats.value.todayExerciseCount, gradient: 'linear-gradient(135deg,#10b981,#34d399)', glow: 'rgba(16,185,129,0.3)', sub: '场' },
   { icon: '📄', label: '今日文档', value: stats.value.todayDocumentCount, gradient: 'linear-gradient(135deg,#f59e0b,#fbbf24)', glow: 'rgba(245,158,11,0.3)', sub: '次' },
@@ -387,6 +387,7 @@ const insightItems = computed(() => {
   pointer-events: none;
 }
 
+.stat-card.is-clickable { cursor: pointer; }
 .stat-card:hover { transform: translateY(-3px); box-shadow: 0 10px 28px rgba(0,0,0,0.1); }
 
 .stat-card-icon {

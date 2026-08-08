@@ -1,8 +1,6 @@
 import request from './request'
 import { useAuthStore } from '../store/auth'
 
-export const askQaApi = (data) => request.post('/qa/ask', data)
-export const qaHistoryApi = () => request.get('/qa/mine')
 export const createQaSessionApi = (data = {}) => request.post('/qa/sessions', data)
 export const listQaSessionsApi = (params) => request.get('/qa/sessions', { params })
 export const listQaMessagesApi = (sessionId) => request.get(`/qa/sessions/${sessionId}/messages`)
@@ -13,6 +11,8 @@ export const exportQaSessionApi = (sessionId, format = 'md') => request.get(`/qa
 })
 export const sendQaMessageApi = (sessionId, data) => request.post(`/qa/sessions/${sessionId}/messages`, data)
 export const deleteQaSessionApi = (sessionId) => request.delete(`/qa/sessions/${sessionId}`)
+export const deleteQaSessionsApi = (ids) => request.delete('/qa/sessions', { data: ids })
+export const renameQaSessionApi = (sessionId, title) => request.put(`/qa/sessions/${sessionId}`, { title })
 
 const resolveApiUrl = (path) => {
   const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api'

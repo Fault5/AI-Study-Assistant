@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -23,7 +24,9 @@ public class LocalFileStorageService implements FileStorageService {
         Path dir = resolveSafePath(directory);
         Files.createDirectories(dir);
         Path filePath = resolveSafePath(directory, filename);
-        Files.copy(file.getInputStream(), filePath, StandardCopyOption.REPLACE_EXISTING);
+        try (InputStream is = file.getInputStream()) {
+            Files.copy(is, filePath, StandardCopyOption.REPLACE_EXISTING);
+        }
         return "/uploads/" + directory + "/" + filename;
     }
 
@@ -61,7 +64,13 @@ public class LocalFileStorageService implements FileStorageService {
             throw new IOException("文件路径不能为空");
         }
         Path uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
-        Path resolved = uploadRoot.resolve(Paths.get(first, more)).normalize();
+        // 分段 resolve，避免 Windows 下 Paths.get(first, more) 对带斜杠字符串的解析问题
+        Path resolved = uploadRoot.resolve(first).normalize();
+        for (String segment : more) {
+            if (segment != null && !segment.isBlank()) {
+                resolved = resolved.resolve(segment).normalize();
+            }
+        }
         if (!resolved.startsWith(uploadRoot)) {
             throw new IOException("非法文件路径");
         }

@@ -100,6 +100,10 @@ public class QaService {
         this.qaStreamExecutor = qaStreamExecutor;
     }
 
+    /**
+     * @deprecated Legacy endpoint – replaced by session-based API. No longer called from the controller.
+     */
+    @Deprecated
     public QaRecord ask(LoginUser loginUser, QaAskRequest request) {
         QaRecord record = new QaRecord();
         record.setUserId(loginUser.getUserId());
@@ -111,6 +115,10 @@ public class QaService {
         return record;
     }
 
+    /**
+     * @deprecated Legacy endpoint – replaced by session-based API. No longer called from the controller.
+     */
+    @Deprecated
     public List<QaRecord> listMine(Long userId) {
         return qaRecordMapper.selectList(new LambdaQueryWrapper<QaRecord>()
                 .eq(QaRecord::getUserId, userId)
@@ -122,6 +130,15 @@ public class QaService {
         QaSession session = getOwnedSession(userId, sessionId);
         qaMessageMapper.delete(new LambdaQueryWrapper<QaMessage>().eq(QaMessage::getSessionId, sessionId));
         qaSessionMapper.deleteById(sessionId);
+    }
+
+    public void renameSession(Long userId, Long sessionId, String title) {
+        QaSession session = getOwnedSession(userId, sessionId);
+        if (!StringUtils.hasText(title)) {
+            throw new BusinessException(400, "标题不能为空");
+        }
+        session.setTitle(title.trim());
+        qaSessionMapper.updateById(session);
     }
 
     @Transactional
@@ -208,6 +225,9 @@ public class QaService {
     }
 
     public QaSessionMessageResult sendMessage(LoginUser loginUser, Long sessionId, QaSessionMessageRequest request) {
+        if (!StringUtils.hasText(request.getContent())) {
+            throw new BusinessException(400, "消息内容不能为空");
+        }
         QaSession session = getOwnedSession(loginUser.getUserId(), sessionId);
         SubjectDecision subjectDecision = resolveSubjectDecision(request.getSubjectId(), request.getContent());
         AiModelConfig config = aiConfigService.getEnabledConfig();
@@ -234,6 +254,9 @@ public class QaService {
     }
 
     public SseEmitter sendMessageStream(LoginUser loginUser, Long sessionId, QaSessionMessageRequest request) {
+        if (!StringUtils.hasText(request.getContent())) {
+            throw new BusinessException(400, "消息内容不能为空");
+        }
         SseEmitter emitter = new SseEmitter(300000L);
         CompletableFuture.runAsync(() -> {
             try {
@@ -396,8 +419,9 @@ public class QaService {
         if (StringUtils.hasText(exerciseReviewText)) {
             messages.add(new AiChatMessage("user", exerciseReviewText));
         }
+        // historyMessages 是按 id 降序取出的最近 N 条，反转后即为时间正序
         List<QaMessage> ordered = new ArrayList<>(historyMessages);
-        ordered.sort((a, b) -> a.getId().compareTo(b.getId()));
+        java.util.Collections.reverse(ordered);
         ordered.stream()
                 .map(item -> new AiChatMessage(item.getRole(), item.getContent()))
                 .forEach(messages::add);

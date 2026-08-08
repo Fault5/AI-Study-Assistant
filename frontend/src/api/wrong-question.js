@@ -6,14 +6,18 @@ export const updateWrongQuestionMasteredApi = (id, data) => request.put(`/wrong-
 export const redoWrongQuestionsApi = (data) => request.post('/wrong-questions/redo', data)
 export const getWeakAnalysisApi = () => request.get('/wrong-questions/weak-analysis')
 export const getDueTodayApi = () => request.get('/wrong-questions/due-today')
+export const generateFlashcardsApi = (params) => request.post('/wrong-questions/flashcards', null, { params })
 
-export const exportWrongQuestionsApi = (params = {}) => {
-  const query = new URLSearchParams()
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== null && value !== undefined && value !== '') {
-      query.append(key, String(value))
-    }
+export const exportWrongQuestionsApi = async (params = {}) => {
+  const format = params.format || 'excel'
+  const res = await request.get('/wrong-questions/export', {
+    params,
+    responseType: 'blob'
   })
-  const suffix = query.toString() ? `?${query.toString()}` : ''
-  window.open(`/api/wrong-questions/export${suffix}`)
+  const url = URL.createObjectURL(res.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `错题本.${format}`
+  link.click()
+  URL.revokeObjectURL(url)
 }

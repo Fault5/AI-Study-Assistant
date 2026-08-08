@@ -17,6 +17,10 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.springframework.util.StringUtils;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -188,6 +192,15 @@ public class StudyRecordService {
         studyRecordMapper.insert(studyRecord);
 
         return new StudySessionResponse(session.getId(), durationMinutes, "学习会话已结束");
+    }
+
+    public Page<StudyRecord> listRecords(Long userId, String bizType, long current, long size) {
+        Page<StudyRecord> page = new Page<>(current, size);
+        LambdaQueryWrapper<StudyRecord> wrapper = new LambdaQueryWrapper<StudyRecord>()
+                .eq(StudyRecord::getUserId, userId)
+                .eq(StringUtils.hasText(bizType), StudyRecord::getBizType, bizType)
+                .orderByDesc(StudyRecord::getCreateTime);
+        return studyRecordMapper.selectPage(page, wrapper);
     }
 
     public int countExerciseRecords(Long userId) {

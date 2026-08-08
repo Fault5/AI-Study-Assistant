@@ -24,4 +24,10 @@ public interface StudyClassService {
     void delete(Long userId, Long classId);
 
     void adminDelete(Long classId);
+
+    void kickMember(Long operatorId, Long classId, Long targetUserId);
+
+    void assignExercise(Long operatorId, Long classId, java.util.Map<String, Object> assignment);
+
+    java.util.Map<String, Object> getClassStats(Long userId, Long classId);
 }

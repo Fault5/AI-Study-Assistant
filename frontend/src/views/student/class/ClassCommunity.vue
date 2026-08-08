@@ -16,9 +16,34 @@
           <el-empty v-if="posts.length === 0" description="暂无帖子" />
           <div v-else class="post-list">
             <div v-for="item in posts" :key="item.id" class="post-item">
-              <div class="post-title">{{ item.title }}</div>
+              <div class="post-title">
+                <el-tag v-if="item.postType === 'EXERCISE_ASSIGNMENT'" type="warning" size="small" style="margin-right: 6px;">练习</el-tag>
+                {{ item.title }}
+              </div>
               <div class="post-content">{{ item.content }}</div>
-              <div class="post-meta">{{ item.nickname }} · {{ item.createTime }}</div>
+              <div v-if="item.postType === 'EXERCISE_ASSIGNMENT' && item.exerciseConfig" class="exercise-config">
+                <el-descriptions :column="3" size="small" border>
+                  <el-descriptions-item label="学科">{{ item.exerciseConfig.subjectName || '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="知识点">{{ item.exerciseConfig.topic || '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="题型">{{ item.exerciseConfig.questionType || '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="难度">{{ item.exerciseConfig.difficulty || '-' }}</el-descriptions-item>
+                  <el-descriptions-item label="题数">{{ item.exerciseConfig.questionCount || '-' }}</el-descriptions-item>
+                </el-descriptions>
+                <el-button type="primary" size="small" style="margin-top: 8px;" @click="startExercise(item.exerciseConfig)">
+                  开始做题
+                </el-button>
+              </div>
+              <div class="post-meta">
+                {{ item.nickname }} · {{ item.createTime }}
+                <span class="post-actions" v-if="item.userId === authStore.user?.id">
+                  <el-button size="small" text @click="editPost(item)">编辑</el-button>
+                  <el-popconfirm title="确定删除此帖子？" @confirm="deletePost(item.id)">
+                    <template #reference>
+                      <el-button size="small" text type="danger">删除</el-button>
+                    </template>
+                  </el-popconfirm>
+                </span>
+              </div>
             </div>
           </div>
         </el-card>
@@ -77,6 +102,21 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="editDialogVisible" title="编辑帖子" width="500px">
+      <el-form label-width="70px">
+        <el-form-item label="标题">
+          <el-input v-model="editForm.title" maxlength="100" />
+        </el-form-item>
+        <el-form-item label="内容">
+          <el-input v-model="editForm.content" type="textarea" :rows="4" maxlength="1000" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitEditPost">保存</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="rankingVisible" title="挑战排行榜" width="560px">
       <el-table :data="rankingList" border>
         <el-table-column type="index" label="排名" width="80" />
@@ -90,18 +130,24 @@
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   createClassChallengeApi,
   createClassPostApi,
+  deleteClassPostApi,
   listClassChallengeRankingsApi,
   listClassChallengesApi,
   listClassPostsApi,
-  submitClassChallengeApi
+  submitClassChallengeApi,
+  updateClassPostApi
 } from '@/api/class-community'
+import { useAuthStore } from '@/store/auth'
+
+const authStore = useAuthStore()
 
 const route = useRoute()
+const router = useRouter()
 const classId = route.params.id
 
 const posts = ref([])
@@ -110,11 +156,19 @@ const scoreMap = ref({})
 const commentMap = ref({})
 
 const postDialogVisible = ref(false)
+const editDialogVisible = ref(false)
 const challengeDialogVisible = ref(false)
 const rankingVisible = ref(false)
 const rankingList = ref([])
 
+const editingPostId = ref(null)
+
 const postForm = reactive({
+  title: '',
+  content: ''
+})
+
+const editForm = reactive({
   title: '',
   content: ''
 })
@@ -160,6 +214,41 @@ const createPost = async () => {
     await loadPosts()
   } catch (error) {
     ElMessage.error(error.message || '发布失败')
+  }
+}
+
+const editPost = (item) => {
+  editingPostId.value = item.id
+  editForm.title = item.title
+  editForm.content = item.content
+  editDialogVisible.value = true
+}
+
+const submitEditPost = async () => {
+  if (!editForm.title.trim() || !editForm.content.trim()) {
+    ElMessage.warning('请填写标题和内容')
+    return
+  }
+  try {
+    await updateClassPostApi(classId, editingPostId.value, {
+      title: editForm.title.trim(),
+      content: editForm.content.trim()
+    })
+    editDialogVisible.value = false
+    ElMessage.success('更新成功')
+    await loadPosts()
+  } catch (error) {
+    ElMessage.error(error.message || '更新失败')
+  }
+}
+
+const deletePost = async (postId) => {
+  try {
+    await deleteClassPostApi(classId, postId)
+    ElMessage.success('删除成功')
+    await loadPosts()
+  } catch (error) {
+    ElMessage.error(error.message || '删除失败')
   }
 }
 
@@ -211,6 +300,21 @@ const openRanking = async (challenge) => {
   } catch (error) {
     ElMessage.error(error.message || '加载排行失败')
   }
+}
+
+const startExercise = (config) => {
+  if (!config) return
+  router.push({
+    path: '/student/exercise',
+    query: {
+      subjectId: config.subjectId,
+      subjectName: config.subjectName,
+      topic: config.topic || '',
+      questionType: config.questionType || '',
+      difficulty: config.difficulty || '',
+      questionCount: config.questionCount || 10
+    }
+  })
 }
 
 onMounted(async () => {
@@ -273,11 +377,23 @@ onMounted(async () => {
   white-space: pre-wrap;
 }
 
+.exercise-config {
+  margin-top: 10px;
+  padding: 10px;
+  background: #fffbeb;
+  border-radius: 8px;
+  border: 1px solid #fde68a;
+}
+
 .post-meta,
 .challenge-meta {
   margin-top: 8px;
   font-size: 12px;
   color: #94a3b8;
+}
+
+.post-actions {
+  margin-left: 8px;
 }
 
 .challenge-actions {

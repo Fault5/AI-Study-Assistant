@@ -20,6 +20,7 @@ import com.example.aistudyassistant.modules.studyclass.mapper.ClassPostMapper;
 import com.example.aistudyassistant.modules.studyclass.mapper.StudyClassMapper;
 import com.example.aistudyassistant.modules.user.entity.SysUser;
 import com.example.aistudyassistant.modules.user.mapper.SysUserMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -43,19 +44,22 @@ public class ClassCommunityService {
     private final ClassChallengeMapper classChallengeMapper;
     private final ClassChallengeSubmissionMapper classChallengeSubmissionMapper;
     private final SysUserMapper sysUserMapper;
+    private final ObjectMapper objectMapper;
 
     public ClassCommunityService(StudyClassMapper studyClassMapper,
                                  ClassMemberMapper classMemberMapper,
                                  ClassPostMapper classPostMapper,
                                  ClassChallengeMapper classChallengeMapper,
                                  ClassChallengeSubmissionMapper classChallengeSubmissionMapper,
-                                 SysUserMapper sysUserMapper) {
+                                 SysUserMapper sysUserMapper,
+                                 ObjectMapper objectMapper) {
         this.studyClassMapper = studyClassMapper;
         this.classMemberMapper = classMemberMapper;
         this.classPostMapper = classPostMapper;
         this.classChallengeMapper = classChallengeMapper;
         this.classChallengeSubmissionMapper = classChallengeSubmissionMapper;
         this.sysUserMapper = sysUserMapper;
+        this.objectMapper = objectMapper;
     }
 
     public List<ClassPostVO> listPosts(Long userId, Long classId) {
@@ -79,6 +83,37 @@ public class ClassCommunityService {
         return toPostVO(post);
     }
 
+    @Transactional
+    public void deletePost(Long userId, Long classId, Long postId) {
+        validateMembership(userId, classId);
+        ClassPost post = classPostMapper.selectById(postId);
+        if (post == null || !classId.equals(post.getClassId())) {
+            throw new BusinessException(404, "帖子不存在");
+        }
+        StudyClass studyClass = getClass(classId);
+        if (!post.getUserId().equals(userId) && !studyClass.getCreatorId().equals(userId)) {
+            throw new BusinessException(403, "只有帖子作者或班级创建者才能删除帖子");
+        }
+        classPostMapper.deleteById(postId);
+    }
+
+    @Transactional
+    public void updatePost(Long userId, Long classId, Long postId, ClassPostCreateRequest request) {
+        validateMembership(userId, classId);
+        ClassPost post = classPostMapper.selectById(postId);
+        if (post == null || !classId.equals(post.getClassId())) {
+            throw new BusinessException(404, "帖子不存在");
+        }
+        StudyClass studyClass = getClass(classId);
+        if (!post.getUserId().equals(userId) && !studyClass.getCreatorId().equals(userId)) {
+            throw new BusinessException(403, "只有帖子作者或班级创建者才能编辑帖子");
+        }
+        post.setTitle(requireText(request.getTitle(), "帖子标题不能为空"));
+        post.setContent(requireText(request.getContent(), "帖子内容不能为空"));
+        post.setUpdateTime(LocalDateTime.now());
+        classPostMapper.updateById(post);
+    }
+
     public List<ClassChallengeVO> listChallenges(Long userId, Long classId) {
         validateMembership(userId, classId);
         List<ClassChallenge> challenges = classChallengeMapper.selectList(new LambdaQueryWrapper<ClassChallenge>()
@@ -97,12 +132,18 @@ public class ClassCommunityService {
             }
         }
 
+        List<Long> creatorIds = challenges.stream().map(ClassChallenge::getCreatorId).distinct().toList();
+        Map<Long, SysUser> creatorMap = new HashMap<>();
+        if (!creatorIds.isEmpty()) {
+            sysUserMapper.selectBatchIds(creatorIds).forEach(u -> creatorMap.put(u.getId(), u));
+        }
+
         return challenges.stream().map(challenge -> {
             ClassChallengeVO vo = new ClassChallengeVO();
             vo.setId(challenge.getId());
             vo.setClassId(challenge.getClassId());
             vo.setCreatorId(challenge.getCreatorId());
-            SysUser creator = sysUserMapper.selectById(challenge.getCreatorId());
+            SysUser creator = creatorMap.get(challenge.getCreatorId());
             vo.setCreatorName(creator != null ? creator.getNickname() : "");
             vo.setTitle(challenge.getTitle());
             vo.setDescription(challenge.getDescription());
@@ -136,11 +177,11 @@ public class ClassCommunityService {
         challenge.setStatus(1);
         classChallengeMapper.insert(challenge);
 
+        SysUser creator = sysUserMapper.selectById(challenge.getCreatorId());
         ClassChallengeVO vo = new ClassChallengeVO();
         vo.setId(challenge.getId());
         vo.setClassId(challenge.getClassId());
         vo.setCreatorId(challenge.getCreatorId());
-        SysUser creator = sysUserMapper.selectById(challenge.getCreatorId());
         vo.setCreatorName(creator != null ? creator.getNickname() : "");
         vo.setTitle(challenge.getTitle());
         vo.setDescription(challenge.getDescription());
@@ -186,13 +227,19 @@ public class ClassCommunityService {
                         .eq(ClassChallengeSubmission::getChallengeId, challengeId)
                         .orderByDesc(ClassChallengeSubmission::getSubmitTime));
 
+        List<Long> userIds = submissions.stream().map(ClassChallengeSubmission::getUserId).distinct().toList();
+        Map<Long, SysUser> userMap = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            sysUserMapper.selectBatchIds(userIds).forEach(u -> userMap.put(u.getId(), u));
+        }
+
         Map<Long, ClassChallengeRankingVO> rankingMap = new HashMap<>();
         for (ClassChallengeSubmission submission : submissions) {
             ClassChallengeRankingVO ranking = rankingMap.get(submission.getUserId());
             if (ranking == null) {
                 ranking = new ClassChallengeRankingVO();
                 ranking.setUserId(submission.getUserId());
-                SysUser user = sysUserMapper.selectById(submission.getUserId());
+                SysUser user = userMap.get(submission.getUserId());
                 ranking.setNickname(user != null ? user.getNickname() : "");
                 ranking.setBestScore(safeScore(submission));
                 ranking.setSubmitCount(1);
@@ -209,18 +256,38 @@ public class ClassCommunityService {
     }
 
     private List<ClassPostVO> toPostVOList(List<ClassPost> posts) {
-        return posts.stream().map(this::toPostVO).toList();
+        if (posts.isEmpty()) {
+            return List.of();
+        }
+        List<Long> userIds = posts.stream().map(ClassPost::getUserId).distinct().toList();
+        Map<Long, SysUser> userMap = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            sysUserMapper.selectBatchIds(userIds).forEach(u -> userMap.put(u.getId(), u));
+        }
+        return posts.stream().map(post -> toPostVO(post, userMap)).toList();
     }
 
     private ClassPostVO toPostVO(ClassPost post) {
+        return toPostVO(post, null);
+    }
+
+    private ClassPostVO toPostVO(ClassPost post, Map<Long, SysUser> userMap) {
         ClassPostVO vo = new ClassPostVO();
         vo.setId(post.getId());
         vo.setClassId(post.getClassId());
         vo.setUserId(post.getUserId());
-        SysUser user = sysUserMapper.selectById(post.getUserId());
+        SysUser user = userMap != null ? userMap.get(post.getUserId()) : sysUserMapper.selectById(post.getUserId());
         vo.setNickname(user != null ? user.getNickname() : "");
         vo.setTitle(post.getTitle());
         vo.setContent(post.getContent());
+        vo.setPostType(post.getPostType() != null ? post.getPostType() : "NORMAL");
+        if (StringUtils.hasText(post.getExerciseConfigJson())) {
+            try {
+                vo.setExerciseConfig(objectMapper.readValue(post.getExerciseConfigJson(), Object.class));
+            } catch (Exception ignored) {
+                vo.setExerciseConfig(null);
+            }
+        }
         vo.setCreateTime(post.getCreateTime() == null ? null : post.getCreateTime().format(DATE_TIME_FORMATTER));
         return vo;
     }

@@ -25,6 +25,7 @@ public class StudentDashboardResponse {
     private Boolean checkedInToday;
     private Integer weeklyStudyMinutes;
     private List<ActionItem> actionItems;
+    private List<String> monthlyCheckInDates;
 
     @Data
     @NoArgsConstructor

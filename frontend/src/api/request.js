@@ -81,9 +81,17 @@ request.interceptors.response.use(
       originalRequest._retried = true
 
       try {
-        const res = await request.post('/auth/refresh', { refreshToken })
-        const newToken = res.data?.token
-        const newRefreshToken = res.data?.refreshToken
+        const rawAxios = axios.create({
+          baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
+          timeout: 30000
+        })
+        const res = await rawAxios.post('/auth/refresh', { refreshToken })
+        const refreshBody = res.data
+        if (refreshBody?.code !== 200) {
+          throw new Error(refreshBody?.message || '刷新响应失败')
+        }
+        const newToken = refreshBody?.data?.token
+        const newRefreshToken = refreshBody?.data?.refreshToken
         if (!newToken) {
           throw new Error('刷新响应缺少token')
         }

@@ -52,6 +52,10 @@ public class UserService {
         this.fileStorageService = fileStorageService;
     }
 
+    public SysUser getById(Long userId) {
+        return sysUserMapper.selectById(userId);
+    }
+
     public SysUser getByUsername(String username) {
         return sysUserMapper.selectOne(new LambdaQueryWrapper<SysUser>()
                 .eq(SysUser::getUsername, username)
@@ -156,8 +160,8 @@ public class UserService {
     }
 
     public void resetPassword(Long userId, String newPassword) {
-        if (!StringUtils.hasText(newPassword) || newPassword.length() < 6 || newPassword.length() > 20) {
-            throw new BusinessException(400, "新密码长度需为6-20位");
+        if (!StringUtils.hasText(newPassword) || newPassword.length() < 8 || newPassword.length() > 100) {
+            throw new BusinessException(400, "新密码长度需为8-100位");
         }
         SysUser user = sysUserMapper.selectById(userId);
         if (user == null) {
@@ -222,6 +226,9 @@ public class UserService {
     }
 
     public void changePassword(Long userId, String oldPassword, String newPassword) {
+        if (!StringUtils.hasText(newPassword) || newPassword.length() < 8 || newPassword.length() > 100) {
+            throw new BusinessException(400, "新密码长度需为8-100位");
+        }
         SysUser user = sysUserMapper.selectById(userId);
         if (user == null) {
             throw new BusinessException(404, "用户不存在");

@@ -12,6 +12,7 @@
         <el-tabs v-model="activeTab" class="wb-tabs" @tab-change="onTabChange">
           <el-tab-pane label="错题列表" name="list" />
           <el-tab-pane label="薄弱分析" name="analysis" />
+          <el-tab-pane label="闪卡复习" name="flashcards" />
         </el-tabs>
 
         <!-- 筛选器（仅在列表页显示） -->
@@ -130,6 +131,44 @@
       </div>
     </div>
 
+    <!-- 闪卡复习 -->
+    <div v-else-if="activeTab === 'flashcards'" class="flashcard-section">
+      <div class="flashcard-controls">
+        <el-select v-model="flashcardSubjectId" placeholder="选择学科" clearable size="small" @change="loadFlashcards">
+          <el-option label="全部学科" :value="null" />
+          <el-option v-for="s in subjects" :key="s.id" :label="s.name" :value="s.id" />
+        </el-select>
+        <el-button type="primary" size="small" :loading="flashcardLoading" @click="loadFlashcards">
+          {{ flashcardLoading ? '生成中...' : '🔄 重新生成' }}
+        </el-button>
+      </div>
+
+      <div v-if="flashcards.length === 0 && !flashcardLoading" class="flashcard-empty">
+        <el-empty description="点击上方按钮生成闪卡" />
+      </div>
+
+      <div v-else class="flashcard-container">
+        <div class="flashcard-card" :class="{ flipped: flashcardFlipped }" @click="flashcardFlipped = !flashcardFlipped">
+          <div class="flashcard-front">
+            <div class="flashcard-label">题目</div>
+            <div class="flashcard-text">{{ flashcards[flashcardIndex]?.front }}</div>
+            <div class="flashcard-hint">点击翻转查看答案</div>
+          </div>
+          <div class="flashcard-back">
+            <div class="flashcard-label">答案</div>
+            <div class="flashcard-text">{{ flashcards[flashcardIndex]?.back }}</div>
+            <div class="flashcard-hint">点击翻转回题目</div>
+          </div>
+        </div>
+
+        <div class="flashcard-nav">
+          <el-button :disabled="flashcardIndex <= 0" @click="flashcardIndex--; flashcardFlipped = false">上一张</el-button>
+          <span class="flashcard-count">{{ flashcardIndex + 1 }} / {{ flashcards.length }}</span>
+          <el-button :disabled="flashcardIndex >= flashcards.length - 1" @click="flashcardIndex++; flashcardFlipped = false">下一张</el-button>
+        </div>
+      </div>
+    </div>
+
     <!-- 表格 -->
     <div v-if="activeTab === 'list'" class="wb-table-wrap" v-loading="loading">
       <el-empty v-if="list.length === 0 && !loading" description="暂无错题记录" />
@@ -170,6 +209,15 @@
             <el-tag size="small" :type="scope.row.mastered === 1 ? 'success' : 'warning'">
               {{ scope.row.mastered === 1 ? '已掌握' : '未掌握' }}
             </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="复习进度" width="160">
+          <template #default="scope">
+            <div class="review-progress" v-if="scope.row.reviewCount > 0">
+              <el-progress :percentage="Math.round((scope.row.reviewCount / 6) * 100)" :stroke-width="6" :show-text="false" style="flex:1;" />
+              <span class="review-text">{{ scope.row.reviewCount }}/6 轮</span>
+            </div>
+            <span v-else class="review-empty">未开始</span>
           </template>
         </el-table-column>
         <el-table-column label="时间" width="150">
@@ -429,6 +477,7 @@ import {
   getWeakAnalysisApi,
   getDueTodayApi,
   exportWrongQuestionsApi,
+  generateFlashcardsApi,
 } from '../../../api/wrong-question'
 import { listEnabledSubjectsApi } from '../../../api/subject'
 
@@ -537,6 +586,27 @@ const loadWeakAnalysis = async () => {
     ElMessage.error(error.message || '加载薄弱分析失败')
   } finally {
     analysisLoading.value = false
+  }
+}
+
+// ===== 闪卡 =====
+const flashcards = ref([])
+const flashcardIndex = ref(0)
+const flashcardFlipped = ref(false)
+const flashcardSubjectId = ref(null)
+const flashcardLoading = ref(false)
+
+async function loadFlashcards() {
+  flashcardLoading.value = true
+  try {
+    const res = await generateFlashcardsApi({ subjectId: flashcardSubjectId.value })
+    flashcards.value = res.data || []
+    flashcardIndex.value = 0
+    flashcardFlipped.value = false
+  } catch (e) {
+    ElMessage.error('闪卡生成失败')
+  } finally {
+    flashcardLoading.value = false
   }
 }
 
@@ -727,6 +797,10 @@ const submitRedo = async () => {
 }
 
 onMounted(() => {
+  // 从复习中心跳转过来时，自动开启"今日待复习"筛选
+  if (route.query.source === 'review') {
+    filterDueToday.value = true
+  }
   loadSubjects()
   loadData()
 })
@@ -785,6 +859,26 @@ onMounted(() => {
 
 .filter-select {
   width: 120px;
+}
+
+/* 复习进度 */
+.review-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-text {
+  font-size: 12px;
+  color: #6366f1;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.review-empty {
+  font-size: 12px;
+  color: #94a3b8;
 }
 
 /* ===== 表格区域 ===== */
@@ -1209,5 +1303,104 @@ onMounted(() => {
   color: #374151;
   line-height: 1.8;
   white-space: pre-wrap;
+}
+
+/* ===== 闪卡复习 ===== */
+.flashcard-section {
+  background: #fff;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+}
+
+.flashcard-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.flashcard-empty {
+  padding: 40px 0;
+}
+
+.flashcard-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.flashcard-card {
+  width: 400px;
+  min-height: 250px;
+  perspective: 1000px;
+  cursor: pointer;
+  position: relative;
+}
+
+.flashcard-front,
+.flashcard-back {
+  width: 100%;
+  min-height: 250px;
+  border-radius: 16px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  backface-visibility: hidden;
+  transition: transform 0.6s;
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.flashcard-front {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #fff;
+}
+
+.flashcard-back {
+  background: #fff;
+  border: 2px solid #6366f1;
+  transform: rotateY(180deg);
+}
+
+.flashcard-card.flipped .flashcard-front {
+  transform: rotateY(180deg);
+}
+
+.flashcard-card.flipped .flashcard-back {
+  transform: rotateY(0);
+}
+
+.flashcard-label {
+  font-size: 12px;
+  opacity: 0.7;
+  margin-bottom: 12px;
+}
+
+.flashcard-text {
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.flashcard-hint {
+  font-size: 12px;
+  opacity: 0.5;
+  margin-top: 16px;
+  text-align: center;
+}
+
+.flashcard-nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.flashcard-count {
+  font-size: 14px;
+  color: #6b7280;
 }
 </style>

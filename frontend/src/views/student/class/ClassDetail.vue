@@ -37,6 +37,7 @@
             </el-select>
             <el-button size="small" @click="$router.push(`/student/class/${classId}/community`)">班级互动</el-button>
             <el-button size="small" @click="fetchData">刷新</el-button>
+            <el-button size="small" type="danger" @click="leaveClass">退出班级</el-button>
           </div>
         </div>
       </template>
@@ -68,11 +69,12 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { getClassDetailApi, getClassMembersApi, getClassReportApi } from '@/api/studyclass'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { getClassDetailApi, getClassMembersApi, getClassReportApi, leaveClassApi } from '@/api/studyclass'
 
 const route = useRoute()
+const router = useRouter()
 const classId = route.params.id
 const classInfo = ref({})
 const members = ref([])
@@ -98,6 +100,23 @@ async function fetchReport() {
     report.value = res.data || null
   } catch {
     report.value = null
+  }
+}
+
+async function leaveClass() {
+  try {
+    await ElMessageBox.confirm('确定要退出该班级吗？退出后将无法查看班级内容。', '退出班级', {
+      confirmButtonText: '确定退出',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+    await leaveClassApi(classId)
+    ElMessage.success('已退出班级')
+    router.push('/student/class')
+  } catch (e) {
+    if (e !== 'cancel') {
+      ElMessage.error(e.message || '退出失败')
+    }
   }
 }
 

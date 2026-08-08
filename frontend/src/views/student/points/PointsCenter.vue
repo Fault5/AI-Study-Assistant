@@ -35,6 +35,15 @@
               {{ log.points > 0 ? '+' : '' }}{{ log.points }}
             </div>
           </div>
+          <div class="log-pagination" style="margin-top: 16px; display: flex; justify-content: center;">
+            <el-pagination
+              v-model:current-page="logPage"
+              :page-size="logPageSize"
+              layout="prev, pager, next"
+              :total="logTotal"
+              @current-change="fetchLogs"
+            />
+          </div>
         </div>
       </el-tab-pane>
       <el-tab-pane label="我的成就" name="achievements">
@@ -71,6 +80,9 @@ const pointsInfo = ref({
 const logs = ref([])
 const achievements = ref([])
 const loading = ref(false)
+const logPage = ref(1)
+const logTotal = ref(0)
+const logPageSize = 20
 
 const progressPercentage = computed(() => {
   const current = pointsInfo.value.points
@@ -106,8 +118,14 @@ async function fetchPointsInfo() {
 async function fetchLogs() {
   loading.value = true
   try {
-    const res = await getPointLogsApi({ page: 1, size: 50 })
+    const res = await getPointLogsApi({ page: logPage.value, size: logPageSize })
     logs.value = res.data
+    // Backend returns a flat list, estimate total for pagination
+    if (res.data.length < logPageSize) {
+      logTotal.value = (logPage.value - 1) * logPageSize + res.data.length
+    } else {
+      logTotal.value = logPage.value * logPageSize + 1
+    }
   } catch (e) {
     ElMessage.error('获取积分记录失败')
   } finally {

@@ -17,6 +17,8 @@ public class ClassPost {
     private Long userId;
     private String title;
     private String content;
+    private String postType;
+    private String exerciseConfigJson;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 }

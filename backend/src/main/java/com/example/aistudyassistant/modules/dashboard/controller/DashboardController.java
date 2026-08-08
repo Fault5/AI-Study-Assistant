@@ -9,6 +9,7 @@ import com.example.aistudyassistant.modules.user.entity.LoginUser;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -38,5 +39,11 @@ public class DashboardController {
     public ApiResponse<TeacherDashboardResponse> teacherDashboard(Authentication authentication) {
         LoginUser loginUser = (LoginUser) authentication.getPrincipal();
         return ApiResponse.success(dashboardService.getTeacherDashboard(loginUser.getUserId()));
+    }
+
+    @PostMapping("/dashboard/student/study-plan")
+    public ApiResponse<String> generateStudyPlan(Authentication authentication) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        return ApiResponse.success(dashboardService.generateStudyPlan(loginUser.getUserId()));
     }
 }

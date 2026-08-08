@@ -7,6 +7,7 @@ import com.example.aistudyassistant.modules.achievement.mapper.AchievementMapper
 import com.example.aistudyassistant.modules.achievement.mapper.UserAchievementMapper;
 import com.example.aistudyassistant.modules.ai.entity.AiModelConfig;
 import com.example.aistudyassistant.modules.ai.mapper.AiModelConfigMapper;
+import com.example.aistudyassistant.modules.ai.service.AiClientService;
 import com.example.aistudyassistant.modules.dashboard.dto.AdminDashboardResponse;
 import com.example.aistudyassistant.modules.dashboard.dto.DailyCount;
 import com.example.aistudyassistant.modules.dashboard.dto.KnowledgeRadarItem;
@@ -47,6 +48,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class DashboardService {
@@ -70,6 +72,7 @@ public class DashboardService {
     private final ClassMemberMapper classMemberMapper;
     private final UserQueryMapper userQueryMapper;
     private final StudyRecordService studyRecordService;
+    private final AiClientService aiClientService;
 
     public DashboardService(StudyRecordMapper studyRecordMapper,
                             ExerciseRecordMapper exerciseRecordMapper,
@@ -86,7 +89,8 @@ public class DashboardService {
                             StudyClassMapper studyClassMapper,
                             ClassMemberMapper classMemberMapper,
                             UserQueryMapper userQueryMapper,
-                            StudyRecordService studyRecordService) {
+                            StudyRecordService studyRecordService,
+                            AiClientService aiClientService) {
         this.studyRecordMapper = studyRecordMapper;
         this.exerciseRecordMapper = exerciseRecordMapper;
         this.documentRecordMapper = documentRecordMapper;
@@ -103,6 +107,7 @@ public class DashboardService {
         this.classMemberMapper = classMemberMapper;
         this.userQueryMapper = userQueryMapper;
         this.studyRecordService = studyRecordService;
+        this.aiClientService = aiClientService;
     }
 
     @Cacheable(value = CacheConfig.CACHE_STUDENT_DASHBOARD, key = "#userId")
@@ -183,6 +188,14 @@ public class DashboardService {
         response.setCheckedInToday(checkedInToday);
         response.setWeeklyStudyMinutes((int) weeklyStudyMinutes);
         response.setActionItems(buildActionItems(checkedInToday, dueReviewCount, todayQaCount, weeklyStudyMinutes, unreadMessageCount));
+
+        LocalDate monthStart = today.withDayOfMonth(1);
+        LocalDate monthEnd = today.withDayOfMonth(today.lengthOfMonth());
+        List<String> monthlyCheckInDates = studyRecordMapper.selectDistinctDaysByUserIdAndBizType(
+                userId, StudyRecordService.DAILY_LOGIN_BIZ_TYPE,
+                monthStart.atStartOfDay(), monthEnd.atTime(LocalTime.MAX));
+        response.setMonthlyCheckInDates(monthlyCheckInDates);
+
         return response;
     }
 
@@ -354,6 +367,31 @@ public class DashboardService {
         item.setTodayQaCount(row.getTodayQaCount() == null ? 0 : row.getTodayQaCount());
         item.setTotalWrongQuestions(row.getTotalWrongQuestions() == null ? 0 : row.getTotalWrongQuestions());
         return item;
+    }
+
+    public String generateStudyPlan(Long userId) {
+        List<WrongQuestion> unmastered = wrongQuestionMapper.selectList(
+                new LambdaQueryWrapper<WrongQuestion>()
+                        .eq(WrongQuestion::getUserId, userId)
+                        .eq(WrongQuestion::getMastered, 0));
+
+        Map<String, Long> bySubject = unmastered.stream()
+                .collect(Collectors.groupingBy(WrongQuestion::getSubjectName, Collectors.counting()));
+
+        int streakDays = studyRecordService.calculateConsecutiveDays(userId);
+
+        StringBuilder prompt = new StringBuilder("请根据以下学习数据，生成一份个性化的本周学习计划（中文，300字以内）：\n\n");
+        prompt.append("连续学习天数：").append(streakDays).append("天\n");
+        prompt.append("未掌握错题分布：\n");
+        bySubject.forEach((subject, count) ->
+                prompt.append("  - ").append(subject).append(": ").append(count).append("题\n"));
+        prompt.append("\n请给出每天的学习安排建议，包括复习错题、新练习、QA问答的时间分配。");
+
+        try {
+            return aiClientService.chat(prompt.toString());
+        } catch (Exception e) {
+            return "暂时无法生成学习计划，请稍后重试。";
+        }
     }
 
     private List<DailyCount> buildDailyTrend(LocalDate startDate, List<DailyCountRow> rows) {

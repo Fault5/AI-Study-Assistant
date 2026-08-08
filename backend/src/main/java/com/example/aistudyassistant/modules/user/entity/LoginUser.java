@@ -10,4 +10,6 @@ public class LoginUser {
     private String nickname;
     private String avatarUrl;
     private String roleCode;
+    private String email;
+    private String phone;
 }

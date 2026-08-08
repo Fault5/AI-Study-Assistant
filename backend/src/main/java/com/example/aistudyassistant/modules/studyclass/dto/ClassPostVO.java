@@ -10,5 +10,7 @@ public class ClassPostVO {
     private String nickname;
     private String title;
     private String content;
+    private String postType;
+    private Object exerciseConfig;
     private String createTime;
 }

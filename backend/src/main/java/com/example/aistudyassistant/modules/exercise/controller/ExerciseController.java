@@ -45,9 +45,12 @@ public class ExerciseController {
     public ApiResponse<PageResult<ExercisePaperResponse>> listPapers(
             Authentication authentication,
             @RequestParam(defaultValue = "1")  int page,
-            @RequestParam(defaultValue = "10") int size) {
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Long subjectId,
+            @RequestParam(required = false) String startDate,
+            @RequestParam(required = false) String endDate) {
         LoginUser loginUser = (LoginUser) authentication.getPrincipal();
-        return ApiResponse.success(exerciseService.listPapers(loginUser.getUserId(), page, size));
+        return ApiResponse.success(exerciseService.listPapers(loginUser.getUserId(), page, size, subjectId, startDate, endDate));
     }
 
     @PostMapping("/generate")

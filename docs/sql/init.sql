@@ -47,6 +47,9 @@ CREATE TABLE `ai_model_config`  (
   `base_url` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `api_key` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `model_name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `embedding_model` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT 'RAG 检索用的 embedding 模型名称，为空则该配置不支持文档检索',
+  `embedding_base_url` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT 'embedding 模型的 base URL，为空则复用 base_url',
+  `embedding_api_key` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT 'embedding 模型的 API Key，为空则复用 api_key',
   `temperature` decimal(4, 2) NOT NULL DEFAULT 0.70,
   `max_tokens` int NOT NULL DEFAULT 2048,
   `enabled` tinyint NOT NULL DEFAULT 0,
@@ -134,6 +137,8 @@ CREATE TABLE `class_post`  (
   `user_id` bigint NOT NULL,
   `title` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `post_type` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT 'NORMAL' COMMENT 'NORMAL普通帖子, EXERCISE_ASSIGNMENT练习布置',
+  `exercise_config_json` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL COMMENT '练习配置JSON（学科/知识点/题型/难度/数量）',
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
@@ -205,6 +210,8 @@ CREATE TABLE `exercise_record`  (
   `subject_id` bigint NULL DEFAULT NULL,
   `subject_name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
   `topic` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
+  `knowledge_point_id` bigint NULL DEFAULT NULL COMMENT '对应 knowledge_point.id，知识点规范化后非空',
+  `question_id` bigint NULL DEFAULT NULL COMMENT '对应 question_bank.id，自由练习/错题重做路径可能为空',
   `difficulty` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
   `question_index` int NULL DEFAULT NULL,
   `question_stem` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
@@ -212,6 +219,7 @@ CREATE TABLE `exercise_record`  (
   `correct_answer` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
   `user_answer` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
   `is_correct` tinyint NOT NULL DEFAULT 0,
+  `elapsed_seconds` int NULL DEFAULT NULL COMMENT '该题作答耗时（秒），供难度校准与复习质量评分',
   `analysis` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
   `question_type` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
   `question_count` int NOT NULL DEFAULT 0,
@@ -224,6 +232,33 @@ CREATE TABLE `exercise_record`  (
 ) ENGINE = InnoDB AUTO_INCREMENT = 61 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
+-- Table structure for question_bank
+-- ----------------------------
+DROP TABLE IF EXISTS `question_bank`;
+CREATE TABLE `question_bank`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `subject_id` bigint NOT NULL,
+  `knowledge_point_id` bigint NULL DEFAULT NULL COMMENT '对应 knowledge_point.id',
+  `question_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `difficulty` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'AI 自标难度（预设），真实难度以 correct_rate 为准',
+  `stem` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `options_json` json NULL,
+  `correct_answer` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
+  `analysis` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
+  `stem_md5` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '题干去重键：MD5(stem)',
+  `source` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'AI_GENERATED',
+  `use_count` int NOT NULL DEFAULT 0 COMMENT '被采用次数',
+  `correct_rate` decimal(4,3) NULL DEFAULT NULL COMMENT '全站作答正确率，指数滑动平均',
+  `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ACTIVE',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_question_bank_stem`(`stem_md5` ASC) USING BTREE,
+  INDEX `idx_question_bank_kp`(`knowledge_point_id` ASC) USING BTREE,
+  INDEX `idx_question_bank_subject`(`subject_id` ASC) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'AI 题目题库' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
 -- Table structure for knowledge_point
 -- ----------------------------
 DROP TABLE IF EXISTS `knowledge_point`;
@@ -232,6 +267,8 @@ CREATE TABLE `knowledge_point`  (
   `subject_id` bigint NOT NULL,
   `name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `description` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `alias_json` json NULL COMMENT '别名数组，用于 resolveByText 将 AI 表述漂移收敛到同一知识点',
+  `exam_weight` decimal(5,2) NOT NULL DEFAULT 1.00 COMMENT '考试分值权重，用于目标分数预估',
   `sort_order` int NOT NULL DEFAULT 0,
   `enabled` tinyint NOT NULL DEFAULT 1,
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -248,13 +285,20 @@ DROP TABLE IF EXISTS `learning_goal`;
 CREATE TABLE `learning_goal`  (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `user_id` bigint NOT NULL,
+  `subject_id` bigint NULL DEFAULT NULL COMMENT '目标科目',
+  `title` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL COMMENT '目标名称',
+  `target_score` int NULL DEFAULT NULL COMMENT '目标分数',
+  `daily_minutes` int NULL DEFAULT NULL COMMENT '每日学习时长（分钟）',
+  `start_date` date NULL DEFAULT NULL COMMENT '开始日期',
+  `target_date` date NULL DEFAULT NULL COMMENT '目标达成日/考试日',
+  `estimated_score` decimal(5,2) NULL DEFAULT NULL COMMENT '当前预估分',
+  `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE/ACHIEVED/EXPIRED/ABANDONED',
   `weekly_exercise_target` int NOT NULL DEFAULT 10,
   `weekly_study_minutes_target` int NOT NULL DEFAULT 300,
   `note` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `user_id`(`user_id` ASC) USING BTREE,
   INDEX `idx_learning_goal_user`(`user_id` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '用户学习目标' ROW_FORMAT = Dynamic;
 
@@ -410,7 +454,8 @@ CREATE TABLE `review_task`  (
   PRIMARY KEY (`id`) USING BTREE,
   INDEX `idx_user_id`(`user_id` ASC) USING BTREE,
   INDEX `idx_user_reminded`(`user_id` ASC, `reminded` ASC) USING BTREE,
-  INDEX `idx_scheduled_at`(`scheduled_at` ASC) USING BTREE
+  INDEX `idx_scheduled_at`(`scheduled_at` ASC) USING BTREE,
+  UNIQUE INDEX `uk_review_task_dedup`(`user_id` ASC, `wrong_question_id` ASC, `scheduled_at` ASC) USING BTREE COMMENT '防止定时任务每天重复生成同一复习任务'
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '复习提醒任务' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
@@ -450,6 +495,62 @@ CREATE TABLE `study_record`  (
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_study_record_daily_login`(`user_id` ASC, `biz_type` ASC, `biz_date` ASC) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 49 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for daily_plan
+-- ----------------------------
+DROP TABLE IF EXISTS `daily_plan`;
+CREATE TABLE `daily_plan`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL,
+  `goal_id` bigint NULL DEFAULT NULL COMMENT '关联 learning_goal.id',
+  `plan_date` date NOT NULL,
+  `planned_minutes` int NOT NULL DEFAULT 0,
+  `actual_minutes` int NOT NULL DEFAULT 0,
+  `completion_rate` decimal(4,3) NOT NULL DEFAULT 0 COMMENT '已完成项占比',
+  `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/IN_PROGRESS/COMPLETED/SKIPPED',
+  `generated_by` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'AI' COMMENT 'AI/SYSTEM/USER',
+  `agent_task_id` bigint NULL DEFAULT NULL COMMENT '若由 Agent 对话触发，记录 agent_task.id',
+  `summary` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL COMMENT 'AI 生成的当日说明与鼓励',
+  `adjust_reason` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '本次调整原因，可解释性',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_daily_plan_user_date`(`user_id` ASC, `plan_date` ASC) USING BTREE,
+  INDEX `idx_daily_plan_user`(`user_id` ASC) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '每日学习计划' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for daily_plan_item
+-- ----------------------------
+DROP TABLE IF EXISTS `daily_plan_item`;
+CREATE TABLE `daily_plan_item`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `plan_id` bigint NOT NULL COMMENT '关联 daily_plan.id',
+  `user_id` bigint NOT NULL,
+  `item_order` int NOT NULL,
+  `task_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'REVIEW复习/EXERCISE练习/NEW_LEARN新学/QA问答/DOCUMENT文档',
+  `subject_id` bigint NOT NULL,
+  `knowledge_point_id` bigint NULL DEFAULT NULL,
+  `title` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `description` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
+  `target_count` int NULL DEFAULT NULL COMMENT '目标题量',
+  `target_minutes` int NOT NULL,
+  `difficulty` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
+  `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/IN_PROGRESS/DONE/SKIPPED',
+  `biz_id` bigint NULL DEFAULT NULL COMMENT '执行回写：exercise paper_id / wrong_question_id / session_id',
+  `actual_count` int NULL DEFAULT NULL,
+  `actual_correct` int NULL DEFAULT NULL,
+  `actual_minutes` int NULL DEFAULT NULL,
+  `mastery_delta` decimal(5,3) NULL DEFAULT NULL COMMENT '该步实际带来的掌握度提升',
+  `started_at` datetime NULL DEFAULT NULL,
+  `finished_at` datetime NULL DEFAULT NULL,
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  INDEX `idx_daily_plan_item_plan`(`plan_id` ASC) USING BTREE,
+  INDEX `idx_daily_plan_item_user`(`user_id` ASC) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '每日计划明细项' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Table structure for study_session
@@ -619,6 +720,9 @@ CREATE TABLE `wrong_question`  (
   `subject_id` bigint NULL DEFAULT NULL,
   `subject_name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
   `question_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
+  `topic` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '原题所属知识点文本，用于错题重做时回填',
+  `difficulty` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '原题难度文本，用于错题重做时回填',
+  `knowledge_point_id` bigint NULL DEFAULT NULL COMMENT '对应 knowledge_point.id，知识点规范化后非空',
   `stem_md5` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
   `question_stem` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
   `options_json` json NULL,
@@ -636,5 +740,42 @@ CREATE TABLE `wrong_question`  (
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_user_stem`(`user_id` ASC, `stem_md5` ASC) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 24 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for agent_task
+-- ----------------------------
+DROP TABLE IF EXISTS `agent_task`;
+CREATE TABLE `agent_task`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL,
+  `task_type` varchar(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'FREE_CHAT' COMMENT 'STUDY_PLAN/SMART_REVIEW/WEAK_ANALYSIS/FREE_CHAT',
+  `user_input` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '本轮用户输入',
+  `agent_thinking` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL COMMENT 'Think/Act/Observe 步骤 JSON 数组',
+  `agent_result` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL COMMENT 'Agent 最终回复',
+  `tools_called` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL COMMENT '本轮调用过的工具名 JSON 数组',
+  `conversation_history` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL COMMENT '对话历史 JSON，用于多轮续聊',
+  `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/RUNNING/COMPLETED/FAILED',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  INDEX `idx_user_create`(`user_id` ASC, `create_time` DESC) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'Agent 对话任务' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for study_plan
+-- ----------------------------
+DROP TABLE IF EXISTS `study_plan`;
+CREATE TABLE `study_plan`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL,
+  `agent_task_id` bigint NULL DEFAULT NULL COMMENT '来源的 Agent 任务ID',
+  `plan_json` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '学习计划内容 JSON',
+  `status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE/COMPLETED/ARCHIVED',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  INDEX `idx_user_id`(`user_id` ASC) USING BTREE,
+  INDEX `idx_agent_task_id`(`agent_task_id` ASC) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = 'AI 生成的学习计划' ROW_FORMAT = Dynamic;
 
 SET FOREIGN_KEY_CHECKS = 1;

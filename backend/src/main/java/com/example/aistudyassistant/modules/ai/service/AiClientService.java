@@ -17,6 +17,11 @@ public interface AiClientService {
 
     String inferKnowledgePoint(String subjectName, String content);
 
+    /**
+     * 让 AI 生成某学科最常见的一批知识点名称（JSON 数组），供自动补齐知识库使用。
+     */
+    String generateKnowledgePoints(String subjectName);
+
     String buildExercisePaper(String subjectName, String topic, String questionType, String difficulty, Integer count);
 
     String evaluateEssayAnswer(String subjectName,

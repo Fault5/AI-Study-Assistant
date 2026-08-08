@@ -18,6 +18,10 @@ public class ExerciseRecord {
     private Long subjectId;
     private String subjectName;
     private String topic;
+    /** 对应 knowledge_point.id，为空表示该记录创建时尚未完成知识点规范化。 */
+    private Long knowledgePointId;
+    /** 对应 question_bank.id，为空表示自由练习/错题重做路径未携带题库 id。 */
+    private Long questionId;
     private String questionType;
     private String difficulty;
     private Integer questionIndex;
@@ -27,6 +31,8 @@ public class ExerciseRecord {
     private String userAnswer;
     private Integer isCorrect;
     private String analysis;
+    /** 该题作答耗时（秒），供难度校准与 SM-2 质量评分；可为 null */
+    private Integer elapsedSeconds;
     private Integer score;
     private String evaluationComment;
     private LocalDateTime createTime;

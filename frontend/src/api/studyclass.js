@@ -31,3 +31,7 @@ export function leaveClassApi(id) {
 export function deleteClassApi(id) {
   return request.delete(`/classes/${id}`)
 }
+
+export function kickClassMemberApi(classId, userId) {
+  return request.delete(`/classes/${classId}/members/${userId}`)
+}
