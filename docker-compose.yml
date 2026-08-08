@@ -43,6 +43,7 @@ services:
       COS_REGION: ${COS_REGION:-}
       COS_BASE_URL: ${COS_BASE_URL:-}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      CORS_ENABLED: ${CORS_ENABLED:-false}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost}
       TZ: Asia/Shanghai
     ports:

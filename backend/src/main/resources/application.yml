@@ -38,6 +38,9 @@ springdoc:
 
 app:
   cors:
+    # 默认关闭 CORS（前端经 nginx / Vite 反向代理 /api，同源请求无需跨域）。
+    # 如需开启：设置 CORS_ENABLED=true，并按需指定 CORS_ALLOWED_ORIGINS。
+    enabled: ${CORS_ENABLED:false}
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:80}
   upload:
     dir: ${UPLOAD_DIR:./uploads}
